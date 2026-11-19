@@ -9,7 +9,9 @@ Auteurs : **Ayi AMAVIGAN** et **Aboubakar COULIBALY**.
 
 On part des 70 000 images de chiffres manuscrits de MNIST pour suivre tout le processus de data mining :
 présentation et qualité des données, exploration, détection d'anomalies, bootstrap, puis comparaison de
-sept modèles de classification. Le meilleur modèle, un réseau convolutif, est utilisable dans une
+cinq modèles de classification (bayésien naïf, régression logistique, KNN, forêt aléatoire, réseau
+convolutif). Le meilleur, le réseau convolutif, est ajusté par grid search (taux d'apprentissage × dropout,
+validation croisée à 3 plis), puis utilisable dans une
 **application Streamlit** : vous dessinez un chiffre et il le reconnaît.
 
 ## Résultats
@@ -61,7 +63,7 @@ Déploiement sur Streamlit Community Cloud : choisir ce dépôt, la branche `mai
 | `data/` | Fichiers MNIST officiels (IDX gzippés) ; `data/external/` : fonds Natural Earth pour la carte |
 | `notebooks/SAE503_MNIST_exploration.ipynb` | Parties 3 à 5 : présentation, qualité, exploration |
 | `notebooks/SAE503_MNIST_anomalies.ipynb` | Partie 6 : détection d'anomalies et étiquettes suspectes |
-| `scripts/modelisation.py` | Parties 7 et 8 : bootstrap, sélection ACP, 7 modèles, grid search, test |
+| `scripts/modelisation.py` | Parties 7 et 8 : bootstrap, sélection ACP, 5 modèles, grid search du CNN, test |
 | `scripts/cnn.py`, `scripts/pretraitement.py` | Réseau convolutif (PyTorch) et mise au format MNIST d'un dessin |
 | `scripts/test_chiffres_externes.py` | Test du modèle sur des chiffres écrits avec des polices Windows |
 | `scripts/detecteur_non_chiffre.py` | Détecteur « chiffre / pas un chiffre » utilisé comme filtre par l'application |

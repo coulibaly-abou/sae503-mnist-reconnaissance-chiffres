@@ -23,14 +23,15 @@ def v(x, d=1):
 
 
 cnn = c78["test"]["Réseau convolutif ajusté"]
-svm = c78["test"]["SVM RBF ajusté"]
+second = c78["second_modele"]
+sec = c78["test"][second]
 b = c78["bootstrap"]["Accuracy Réseau convolutif ajusté"]
 ETAPES = [
     ("Données", "#dbe9f6", "#1f4e79", "70 000 chiffres manuscrits\n28 x 28 pixels\n60 000 apprentissage\n10 000 test"),
     ("Qualité et EDA", "#e2f0d9", "#38761d", "0 manquant, 0 doublon\nclasses équilibrées\n67 pixels toujours vides\n90 % de variance : 87 CP"),
     ("Anomalies", "#fff2cc", "#b45f06", f"{c6['consensus_n']} images atypiques\n(conservées)\n{c6['suspects_n']} étiquettes fausses\n(retirées)"),
-    ("7 modèles", "#f4dce6", "#85200c", "VC à 5 plis\nACP à 50 composantes\ngrid search\nSVM et CNN"),
-    ("Résultat", "#e8e0f3", "#4c2a85", f"CNN : {v(cnn['err'], 2)} % d'erreur\nIC 95 % : [{v(100 - b[2], 2)} ; {v(100 - b[1], 2)}]\nSVM : {v(svm['err'], 2)} %\nRana et al. : 2,08 %"),
+    ("5 modèles", "#f4dce6", "#85200c", "NB, RL, KNN, RF, CNN\nVC à 5 plis\nCNN ajusté\npar grid search"),
+    ("Résultat", "#e8e0f3", "#4c2a85", f"CNN : {v(cnn['err'], 2)} % d'erreur\nIC 95 % : [{v(100 - b[2], 2)} ; {v(100 - b[1], 2)}]\n{second.split(' (')[0]} : {v(sec['err'], 2)} %\nRana et al. : 2,08 %"),
 ]
 
 plt.rcParams.update({"font.family": "Times New Roman"})

@@ -1,651 +1,766 @@
-"""Complète le rapport SAÉ 5.03 : parties 7-8, résumé, recommandations, conclusion, annexes.
+"""Rapport SAÉ 5.03, version simplifiée (5 modèles, formules, ajustement du CNN détaillé).
 
-Part de rapport/Nom1_Nom2_Nom3_rapport_SAE503.docx (version du 16/10, jamais modifiée)
-et écrit rapport/AMAVIGAN_COULIBALY_rapport_SAE503.docx.
+Part du gabarit rapport/Nom1_Nom2_Nom3_rapport_SAE503.docx (page de garde, styles, sommaire et
+listes automatiques), garde la page de garde et les listes, puis réécrit tout le corps.
+Écrit rapport/AMAVIGAN_COULIBALY_rapport_SAE503.docx.
+
+Ensuite : powershell -File scripts/rapport/word_maj.ps1 -Docx <docx> -Pdf <pdf>
+(formules « EQ:: » converties en équations Word, champs et sommaire mis à jour, export PDF).
 """
+import copy
 import json
+import re
 import sys
 from pathlib import Path
 
 import docx
 import pandas as pd
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Pt
+from docx.text.paragraph import Paragraph
 
 sys.path.insert(0, str(Path(__file__).parent))
-import outils_docx  # noqa: E402
 from outils_docx import Curseur, remplacer_paragraphe, supprimer, times_partout  # noqa: E402
-from reecritures import REECRITURES  # noqa: E402
+
+P = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(P / "scripts"))
+FIG, RES = P / "figures", P / "resultats"
 GH = "https://github.com/coulibaly-abou/sae503-mnist-reconnaissance-chiffres"
 APP = "https://mnist-reconnaissance-chiffres.streamlit.app/"
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
 def gh(chemin):
     return f"{GH}/blob/main/{chemin}"
 
 
-P = Path(__file__).resolve().parents[2]
-FIG, RES = P / "figures", P / "resultats"
-C = json.loads((RES / "chiffres_cles_p7_p8.json").read_text(encoding="utf-8"))
-C6 = json.loads((RES / "chiffres_cles_p6.json").read_text(encoding="utf-8"))
-EXT = json.loads((RES / "chiffres_cles_test_externe.json").read_text(encoding="utf-8"))
-DESSIN = json.loads((RES / "chiffres_cles_dessins.json").read_text(encoding="utf-8"))
-DET = json.loads((RES / "chiffres_cles_detecteur.json").read_text(encoding="utf-8"))
-PHOTO = json.loads((RES / "chiffres_cles_photo.json").read_text(encoding="utf-8"))
+def lire(nom):
+    return json.loads((RES / nom).read_text(encoding="utf-8"))
+
+
+C, C6 = lire("chiffres_cles_p7_p8.json"), lire("chiffres_cles_p6.json")
+EXT, DESSIN = lire("chiffres_cles_test_externe.json"), lire("chiffres_cles_dessins.json")
+DET, PHOTO = lire("chiffres_cles_detecteur.json"), lire("chiffres_cles_photo.json")
 
 
 def v(x, d=1):
-    """Nombre à la française."""
-    s = f"{x:,.{d}f}".replace(",", " ").replace(".", ",")
-    return s.replace(" ", "\u202f")
+    """Nombre à la française (virgule décimale, espace fine pour les milliers)."""
+    return f"{x:,.{d}f}".replace(",", " ").replace(".", ",").replace(" ", " ")
 
 
+# ---------------------------------------------------------------------------
+# Chiffres de la partie 8 (lus dans les résultats de scripts/modelisation.py)
+# ---------------------------------------------------------------------------
+COURT = {"Bayésien naïf gaussien": "bayésien naïf", "Régression logistique": "régression logistique",
+         "Forêt aléatoire": "forêt aléatoire", "KNN (k = 3)": "KNN", "Réseau convolutif (CNN)": "CNN",
+         "Réseau convolutif ajusté": "CNN ajusté"}
+CV, T = C["comparaison_vc"], C["test"]
+cnn = T["Réseau convolutif ajusté"]
+SECOND = C["second_modele"]
+sec = T[SECOND]
+B = C["bootstrap"]
+b_cnn, b_sec = B["Accuracy Réseau convolutif ajusté"], B[f"Accuracy {SECOND}"]
+b_diff = B["Écart d'accuracy CNN - second modèle (points)"]
+err_cl = {int(k): x for k, x in C["cnn_erreur_par_classe"].items()}
+gs = pd.read_csv(RES / "t8_4_gridsearch_cnn.csv")
+cp = C["cnn_meilleurs_params"]
+defaut = gs[(gs.lr == 0.001) & (gs.dropout == 0.25)].iloc[0]
+NET = C.get("nettoyage", {})
+journal = (RES / "journal_modelisation.txt").read_text(encoding="utf-8")
+pertes = [float(x) for x in re.findall(r"époque \d+/\d+ : perte ([\d.]+)", journal)]
+import cnn as module_cnn  # noqa: E402
+N_PARAM = sum(p.numel() for p in module_cnn.PetitCNN().parameters())
+
+# ---------------------------------------------------------------------------
+# Gabarit : page de garde, résumé, listes ; on vide tout le corps
+# ---------------------------------------------------------------------------
 doc = docx.Document(P / "rapport" / "Nom1_Nom2_Nom3_rapport_SAE503.docx")
-paras = doc.paragraphs
-FIGS = {}
-ANCIENNES = [q for q in doc.paragraphs if q.style.name == "Legende figure" and "SEQ Figure" in q._p.xml]
-NOUVEAUX_TEXTES = []
-ANCIENS_P = {q._p for q in doc.paragraphs}
 
 
-def _norm(t):
-    return t.replace(" ", " ").replace(" ", " ")
-
-
-def trouver(debut, style=None):
+def trouver(debut):
     for p in doc.paragraphs:
-        if _norm(p.text).startswith(_norm(debut)) and (style is None or p.style.name == style):
+        if p.text.strip().startswith(debut):
             return p
     raise KeyError(debut)
 
 
-# ---------------------------------------------------------------------------
-# Chiffres utilisés dans le texte
-# ---------------------------------------------------------------------------
-T = C["test"]
-cnn, svm = T["Réseau convolutif ajusté"], T["SVM RBF ajusté"]
-cv = C["comparaison_vc"]
-ordre_cv = list(cv.keys())                     # déjà trié par accuracy décroissante
-B = C["bootstrap"]
-b_cnn, b_svm = B["Accuracy Réseau convolutif ajusté"], B["Accuracy SVM RBF ajusté"]
-b_diff = B["Écart d'accuracy CNN - SVM (points)"]
-err_cl = {int(k): val for k, val in C["cnn_erreur_par_classe"].items()}
-pire = sorted(err_cl, key=err_cl.get, reverse=True)
-meilleur = sorted(err_cl, key=err_cl.get)
-ic_err = {c: B[f"Erreur du CNN sur le chiffre {c}"] for c in range(10)}
-encre = {c: B[f"Encre moyenne du chiffre {c} (pixels pleins)"] for c in range(10)}
-net = C.get("nettoyage", {})
-sp = C["svm_meilleurs_params"]
-cp = C["cnn_meilleurs_params"]
-sel = C["selection"]
-gs_svm = pd.read_csv(RES / "t8_3_gridsearch_svm.csv", index_col=0)
-gs_cnn = pd.read_csv(RES / "t8_4_gridsearch_cnn.csv")
-n_err_cnn = C["cnn_n_erreurs"]
-conf = C["cnn_confusions"]
-B_N = C["bootstrap_B"]
+class _Modele:          # tableau modèle (mise en forme) conservé avant de vider le corps
+    def __init__(self, tbl):
+        self._tbl = tbl
 
-# ---------------------------------------------------------------------------
+
+MODELE_TAB = _Modele(copy.deepcopy(doc.tables[2]._tbl))
+intro = trouver("Introduction")
+ancre = Paragraph(intro._p.getprevious(), intro._parent)    # paragraphe vide avec saut de page
+corps = intro._p.getparent()
+el = intro._p
+while el is not None:
+    suivant = el.getnext()
+    if el.tag != W + "sectPr":
+        corps.remove(el)
+    el = suivant
+
 # Page de garde
-# ---------------------------------------------------------------------------
 remplacer_paragraphe(trouver("IUT de Perpignan"), "IUT de Carcassonne – Année universitaire 2026-2027")
 p_date = trouver("Version de travail")
 cur = Curseur(p_date)
 for t in [f"Application en ligne : [mnist-reconnaissance-chiffres.streamlit.app]({APP})",
           f"Code et données : [github.com/coulibaly-abou/sae503-mnist-reconnaissance-chiffres]({GH})"]:
-    q = cur.texte(t); q.alignment = 1; q.paragraph_format.space_after = 0
+    q = cur.texte(t)
+    q.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    q.paragraph_format.space_after = 0
 remplacer_paragraphe(p_date, "Décembre 2026")
-for debut, texte in REECRITURES.items():
-    remplacer_paragraphe(trouver(debut), texte)
-p = trouver("Exploration, qualité et modélisation")
-remplacer_paragraphe(p, "Exploration, qualité et modélisation du jeu de données MNIST")
 
 # ---------------------------------------------------------------------------
-# Résumé et résumé graphique
+# Résumé (environ 300 mots) et résumé graphique
 # ---------------------------------------------------------------------------
-resume = (
-    "Reconnaître un chiffre écrit à la main paraît simple pour un humain, beaucoup moins pour une machine. "
-    "Nous avons étudié ce problème sur MNIST, le jeu de données de référence du domaine : 70 000 images de "
-    "chiffres de 28 x 28 pixels, écrits par des employés du Census Bureau et des lycéens américains. "
-    "Notre point de départ est l'article de Rana et al. (2023), qui obtient 2,08 % d'erreur avec un SVM "
-    "mais règle ses modèles directement sur le jeu de test. "
-    "Les contrôles de qualité n'ont révélé ni valeur manquante, ni doublon, ni déséquilibre entre classes. "
-    "L'exploration montre une information très redondante : 87 composantes principales suffisent pour 90 % "
-    "de la variance des 784 pixels. "
-    f"La détection d'anomalies, qui combine quatre méthodes, a isolé {C6['consensus_n']} images atypiques, "
-    f"que nous avons gardées, et {C6['suspects_n']} étiquettes probablement fausses, que nous avons retirées "
-    "de l'apprentissage. "
-    f"Nous avons ensuite comparé sept modèles de familles différentes en validation croisée à 5 plis. "
-    f"Le réseau convolutif ({v(cv['Réseau convolutif (CNN)']['acc'], 1)} % de bonnes réponses) et le SVM à "
-    f"noyau gaussien ({v(cv['SVM RBF']['acc'], 1)} %) dominent nettement, loin devant le bayésien naïf "
-    f"({v(cv['Bayésien naïf gaussien']['acc'], 1)} %). Après un réglage par grid search, le réseau convolutif "
-    f"ne se trompe que sur {v(cnn['err'], 2)} % des 10 000 images de test, contre {v(svm['err'], 2)} % pour "
-    f"le SVM. Le bootstrap donne un intervalle de confiance à 95 % de [{v(100 - b_cnn[2], 2)} % ; "
-    f"{v(100 - b_cnn[1], 2)} %] pour cette erreur et confirme l'avantage du réseau convolutif sur le SVM. "
-    f"Nous divisons ainsi par {v(2.08 / cnn['err'], 0)} l'erreur de l'article, avec une évaluation plus "
-    "honnête. "
-    "Nous recommandons d'utiliser un réseau convolutif entraîné avec de légères déformations des images, et "
-    "de vérifier ses performances sur de vraies écritures avant tout usage. C'est ce que permet l'application "
-    "web que nous avons développée : on y dessine un chiffre et le modèle le reconnaît en direct."
-)
-remplacer_paragraphe(trouver("À compléter – résumé d'environ"), resume)
-
+remplacer_paragraphe(trouver("À compléter – résumé d'environ"), (
+    "Ce projet applique un processus complet de data mining au jeu de données MNIST : 70 000 images de "
+    "chiffres écrits à la main (28 × 28 pixels), dont 60 000 pour l'apprentissage et 10 000 pour le test. "
+    "L'objectif est de reconnaître automatiquement le chiffre écrit. Notre point de départ est l'article de "
+    "Rana et al. (2023), qui obtient 2,08 % d'erreur avec un SVM mais règle ses modèles directement sur le "
+    "jeu de test. "
+    "Les contrôles de qualité ne montrent ni valeur manquante, ni doublon, ni déséquilibre entre les classes. "
+    "L'exploration révèle une information très redondante : 87 composantes principales suffisent pour garder "
+    "90 % de la variance des 784 pixels. La détection d'anomalies a repéré 320 images atypiques, que nous "
+    "avons gardées, et 78 étiquettes probablement fausses, que nous avons retirées de l'apprentissage. "
+    "Nous avons ensuite comparé cinq modèles de familles différentes en validation croisée à 5 plis : "
+    "bayésien naïf, régression logistique, k plus proches voisins (KNN), forêt aléatoire et réseau de "
+    f"neurones convolutif (CNN). Le CNN arrive en tête ({v(CV['Réseau convolutif (CNN)']['acc'])} % de bonnes "
+    "réponses). Nous l'avons ajusté par grid search, en croisant le taux d'apprentissage et le taux de "
+    "dropout, puis entraîné sur toutes les images avec de légères déformations. Sur les 10 000 images de "
+    f"test, jamais utilisées avant, il ne se trompe que sur {v(cnn['err'], 2)} % des images, contre "
+    f"{v(sec['err'], 2)} % pour le {COURT[SECOND]}. Le bootstrap donne pour cette erreur un intervalle de "
+    f"confiance à 95 % de [{v(100 - b_cnn[2], 2)} % ; {v(100 - b_cnn[1], 2)} %] et confirme que l'avantage du "
+    "CNN n'est pas dû au hasard. Une application web permet enfin de dessiner un chiffre et de le faire "
+    "reconnaître par le modèle."))
+p_res = trouver("Ce projet applique un processus complet")
+for r in p_res.runs:                       # le gabarit surlignait et mettait en italique ce paragraphe
+    r.italic = False
+    rpr = r._r.rPr
+    if rpr is not None:
+        for h in rpr.findall(qn("w:highlight")) + rpr.findall(qn("w:shd")):
+            rpr.remove(h)
 p = trouver("À compléter – visuel de synthèse")
 cur = Curseur(p)
-cur.image(FIG / "fig0_resume_graphique.png", 17)
-leg = cur.texte("*Résumé graphique : de la donnée brute au modèle retenu.*")
-leg.alignment = 1
+cur.image(FIG / "fig0_resume_graphique.png", 16.5)
+cur.texte("*Résumé graphique : de la donnée brute au modèle retenu.*").alignment = WD_ALIGN_PARAGRAPH.CENTER
 supprimer(p)
 
-# ---------------------------------------------------------------------------
-# Introduction et partie 1 (réécriture plus directe)
-# ---------------------------------------------------------------------------
-remplacer_paragraphe(trouver("Ce rapport met en œuvre un processus complet"), (
-    "Ce rapport applique un processus complet de data mining à MNIST. Il part de l'article de Rana, Kabir et "
-    "Sobur (2023), qui compare le taux d'erreur de trois familles de modèles : SVM, KNN et réseau de neurones. "
-    "Nous avions deux objectifs. Le premier était de bien connaître les données : les décrire, contrôler leur "
-    "qualité et repérer les images douteuses. Le second était de construire plusieurs modèles de "
-    "classification, de les régler par validation croisée, puis de vérifier sur des images jamais vues qu'ils "
-    "reconnaissent bien le chiffre écrit."))
-remplacer_paragraphe(trouver("Après la présentation de l'organisation"), (
-    "Nous présentons d'abord l'organisation du projet (partie 1) et la bibliographie (partie 2). Les parties "
-    "3 à 5 décrivent les données, leur qualité et leur exploration. La partie 6 traite des anomalies, la "
-    "partie 7 du bootstrap et la partie 8 de la classification. Nous terminons par des recommandations et une "
-    "conclusion. Une petite application web, dans laquelle on dessine un chiffre que le modèle doit "
-    "reconnaître, accompagne le rapport."))
-remplacer_paragraphe(trouver("Le diagramme de Gantt figure en annexe 1"), (
-    "Le diagramme de Gantt se trouve en annexe 1. Nous y avons découpé la SAÉ en neuf étapes sur onze "
-    "semaines, du 28 septembre au 11 décembre 2026, pour 29 h 45 de travail planifié : 17 h 15 en autonomie, "
-    "10 h 30 encadrées et 2 h d'évaluation. Les livrables (rapport de groupe et badges individuels) sont "
-    "déposés sur Moodle."))
-remplacer_paragraphe(trouver("À compléter – préciser l'outil de dépôt commun"), (
-    "Tout le projet est rangé dans un dossier Google Drive partagé, SAE_DATAMING, organisé comme un projet de "
-    "code : docs/ (sujet, article), data/ (fichiers MNIST), notebooks/ et scripts/ (code), figures/ et "
-    "resultats/ (sorties) et rapport/. Une copie versionnée, qui contient aussi l'application, est publiée sur "
-    f"GitHub : [github.com/coulibaly-abou/sae503-mnist-reconnaissance-chiffres]({GH}). Ayi AMAVIGAN a surtout pris en "
-    "charge la présentation, la qualité et l'exploration des données ainsi que la détection d'anomalies "
-    "(parties 3 à 6). Aboubakar COULIBALY s'est occupé du bootstrap, de la classification, de l'application et "
-    "de la mise en forme du rapport (parties 7 et 8). La bibliographie, les choix de méthode et la relecture "
-    "ont été faits ensemble."))
-remplacer_paragraphe(trouver("La figure 1 décrit l'enchaînement des tâches"), (
-    "La figure 1 montre l'enchaînement des tâches. Le projet passe par cinq phases : cadrage, compréhension "
-    "des données, préparation, modélisation et restitution. Deux questions rythment le travail. Faut-il "
-    "modifier le jeu de données après la détection d'anomalies ? La performance obtenue en validation croisée "
-    "est-elle suffisante, ou faut-il revenir aux modèles ? Chaque étape produit des figures et des tableaux "
-    "qui alimentent directement le rapport."))
-remplacer_paragraphe(trouver("Regard critique."), (
-    "**Regard critique.** La démarche est simple et lisible, mais l'étude a plusieurs faiblesses. Les "
-    "hyperparamètres sont choisis directement sur le jeu de test, sans validation croisée, ce qui rend les "
-    "erreurs annoncées un peu trop optimistes. Les grilles testées sont très petites, et les 9 % d'erreur du "
-    "réseau ReLU laissent penser que son apprentissage n'a pas convergé. Les 27 % d'erreur du SVM linéaire "
-    "surprennent aussi, puisque LeCun et al. (1998) obtenaient 8 à 12 % avec des classifieurs linéaires. "
-    "Aucun réseau convolutif n'est testé, alors que c'est la référence pour ce type d'images. Enfin, le texte "
-    "contient des maladresses : « MIST » au lieu de MNIST, un découpage 70/30 cité en conclusion alors que le "
-    "découpage officiel 60 000/10 000 est utilisé, et des références sans lien avec le sujet. Ces limites ont "
-    "guidé notre démarche : régler les modèles par validation croisée et garder le jeu de test pour la seule "
-    "évaluation finale."))
-remplacer_paragraphe(trouver("Jeu de test : inchangé."), (
-    "**Jeu de test : inchangé.** La partie 8 mesure l'effet de ce retrait en comparant un même modèle appris "
-    "avec et sans les images retirées."))
-
-# ---------------------------------------------------------------------------
-# Partie 7 : bootstrap
-# ---------------------------------------------------------------------------
-p7 = trouver("À compléter – intervalles de confiance bootstrap")
-cur = Curseur(p7)
-cur.texte(
-    "Un taux d'erreur mesuré sur 10 000 images reste une estimation : avec d'autres images de test, on aurait "
-    "obtenu un chiffre un peu différent. Le bootstrap (Efron et Tibshirani, 1993) permet de mesurer cette "
-    "incertitude sans hypothèse sur la loi des données. Le principe est simple : on tire au hasard, avec "
-    f"remise, 10 000 images parmi les 10 000 du test, on recalcule l'indicateur, et on recommence {v(B_N, 0)} "
-    "fois. Les quantiles 2,5 % et 97,5 % des valeurs obtenues forment l'intervalle de confiance à 95 % "
-    "(méthode des percentiles).")
-cur.texte(
-    "Nous l'avons appliqué à trois paramètres : l'accuracy des deux meilleurs modèles de la partie 8, l'écart "
-    "entre les deux, calculé sur les mêmes tirages pour tenir compte du fait que les modèles sont jugés sur "
-    "les mêmes images, et le taux d'erreur du réseau convolutif chiffre par chiffre. Nous l'avons aussi "
-    "appliqué à la quantité d'encre moyenne de chaque classe, le descripteur de la partie 5.")
-cur.legende("Tableau", f"Intervalles de confiance bootstrap à 95 % (B = {v(B_N, 0)} tirages, jeu de test)")
-lignes = [
-    ["Accuracy du réseau convolutif (%)", v(b_cnn[0], 2), f"[{v(b_cnn[1], 2)} ; {v(b_cnn[2], 2)}]"],
-    ["Accuracy du SVM RBF ajusté (%)", v(b_svm[0], 2), f"[{v(b_svm[1], 2)} ; {v(b_svm[2], 2)}]"],
-    ["Écart CNN moins SVM (points)", v(b_diff[0], 2), f"[{v(b_diff[1], 2)} ; {v(b_diff[2], 2)}]"],
-    [f"Erreur du CNN sur le chiffre {pire[0]} (%)", v(ic_err[pire[0]][0], 2),
-     f"[{v(ic_err[pire[0]][1], 2)} ; {v(ic_err[pire[0]][2], 2)}]"],
-    [f"Erreur du CNN sur le chiffre {meilleur[0]} (%)", v(ic_err[meilleur[0]][0], 2),
-     f"[{v(ic_err[meilleur[0]][1], 2)} ; {v(ic_err[meilleur[0]][2], 2)}]"],
-    ["Encre moyenne du chiffre 1 (pixels pleins)", v(encre[1][0], 1), f"[{v(encre[1][1], 1)} ; {v(encre[1][2], 1)}]"],
-    ["Encre moyenne du chiffre 0 (pixels pleins)", v(encre[0][0], 1), f"[{v(encre[0][1], 1)} ; {v(encre[0][2], 1)}]"],
+# Acronymes (on réécrit le tableau)
+ACRONYMES = [
+    ("ACP", "Analyse en composantes principales"),
+    ("CNN", "Convolutional Neural Network (réseau de neurones convolutif)"),
+    ("F1", "Moyenne harmonique de la précision et du rappel"),
+    ("IC", "Intervalle de confiance"),
+    ("IDX", "Format binaire des fichiers MNIST"),
+    ("KNN", "k-Nearest Neighbors (k plus proches voisins)"),
+    ("LOF", "Local Outlier Factor (facteur local d'anomalie)"),
+    ("MLP", "Multilayer Perceptron (perceptron multicouche)"),
+    ("MNIST", "Modified National Institute of Standards and Technology (base de données)"),
+    ("NB", "Naive Bayes (bayésien naïf)"),
+    ("NIST", "National Institute of Standards and Technology (États-Unis)"),
+    ("ReLU", "Rectified Linear Unit (fonction d'activation)"),
+    ("RF", "Random Forest (forêt aléatoire)"),
+    ("RL", "Régression logistique"),
+    ("SVM", "Support Vector Machine (machine à vecteurs de support)"),
+    ("t-SNE", "t-distributed Stochastic Neighbor Embedding"),
+    ("VC", "Validation croisée"),
 ]
-cur.tableau(["Paramètre", "Estimation", "IC à 95 %"], lignes, [8.5, 3, 4.5], modele=doc.tables[2])
-cur.image(FIG / "fig7_1_bootstrap.png", 16.5)
-FIGS["boot"] = cur.legende("Figure", "Distribution bootstrap de l'accuracy des deux meilleurs modèles (gauche) et taux d'erreur "
-                      "du réseau convolutif par chiffre avec son IC à 95 % (droite)")
-cur.texte(
-    f"L'accuracy du réseau convolutif est estimée à {v(b_cnn[0], 2)} %, avec un intervalle de "
-    f"[{v(b_cnn[1], 2)} % ; {v(b_cnn[2], 2)} %]. L'intervalle est étroit parce que le test est grand et que "
-    f"les erreurs sont rares. Il est presque identique à celui de l'approximation normale "
-    f"([{v(C['ic_normal_cnn'][0], 2)} % ; {v(C['ic_normal_cnn'][1], 2)} %]), ce qui est attendu avec "
-    "10 000 observations. Le point le plus utile est l'écart entre les deux modèles : son intervalle "
-    f"[{v(b_diff[1], 2)} ; {v(b_diff[2], 2)}] ne contient pas zéro, et le réseau convolutif fait mieux que "
-    f"le SVM dans {v(C['boot_diff_part_positive_pct'], 1)} % des tirages. Sa supériorité ne tient donc pas "
-    "au hasard du découpage.")
-cur.texte(
-    f"Par chiffre, l'erreur va de {v(ic_err[meilleur[0]][0], 2)} % (chiffre {meilleur[0]}) à "
-    f"{v(ic_err[pire[0]][0], 2)} % (chiffre {pire[0]}). Comme chaque classe ne compte qu'environ 1 000 images, "
-    "les intervalles se chevauchent largement (§fig:boot§, à droite), et même ceux des deux extrêmes se "
-    "recouvrent un peu : avec si peu d'erreurs, on ne peut pas affirmer qu'un chiffre est plus difficile qu'un "
-    "autre. Enfin, les intervalles de l'encre moyenne sont très "
-    f"courts (moins de {v(max(encre[c][2] - encre[c][1] for c in range(10)), 1)} pixel de large) : avec près "
-    "de 6 000 images par classe, les écarts entre chiffres décrits en partie 5 sont solides.")
-supprimer(p7)
-
-# ---------------------------------------------------------------------------
-# Partie 8 : classification
-# ---------------------------------------------------------------------------
-p8 = trouver("À compléter – sélection des prédicteurs")
-cur = Curseur(p8)
-cur.texte(
-    "Le problème est une classification supervisée à dix classes : à partir des pixels d'une image, prédire "
-    "le chiffre écrit. Tous les modèles apprennent sur les 59 922 images conservées après la partie 6 et sont "
-    "évalués à la fin, une seule fois, sur les 10 000 images du test. Pour les comparaisons et les réglages, "
-    f"nous avons travaillé sur un sous-échantillon stratifié de {v(C['n_sous_echantillon'], 0)} images "
-    "d'apprentissage, ce qui garde des temps de calcul raisonnables sans changer le classement des modèles. "
-    "Les métriques sont l'accuracy, adaptée puisque les classes sont équilibrées (partie 4), et le F1-score "
-    "macro, qui donne le même poids à chaque chiffre.")
-cur.titre("8.1 Sélection des prédicteurs")
-k = C["acp_k_retenu"]
-cur.texte(
-    "Nous avons d'abord écarté les 67 pixels toujours vides, ce qui laisse 717 prédicteurs. C'est encore "
-    "beaucoup, et ces pixels sont très corrélés entre voisins. Pour les modèles sensibles à la dimension (KNN, "
-    "SVM, bayésien naïf), nous les avons résumés par une ACP. Le nombre de composantes a été choisi par "
-    "validation croisée à 5 plis (§fig:acp§) : l'accuracy du KNN est la meilleure entre 35 et 50 "
-    f"composantes ({v(sel['KNN_50'], 1)} % dans les deux cas), puis baisse quand on en ajoute, "
-    "car le bruit des petites composantes perturbe le calcul des distances. Le SVM culmine à 50 composantes "
-    f"({v(sel['SVM RBF_50'], 1)} %, contre {v(sel['SVM RBF_717'], 1)} % avec tous les pixels). Nous avons "
-    f"retenu {k} composantes, qui gardent 82,5 % de la variance avec quatorze fois moins de variables. Les "
-    "autres modèles (régression logistique, forêt aléatoire, perceptron, réseau convolutif) reçoivent les "
-    "pixels bruts, car ils font eux-mêmes leur sélection : régularisation, choix des variables à chaque "
-    "nœud, ou filtres appris.")
-cur.image(FIG / "fig8_1_selection_acp.png", 11.5)
-FIGS["acp"] = cur.legende("Figure", "Accuracy en validation croisée selon le nombre de composantes principales conservées")
-
-cur.titre("8.2 Sept modèles comparés en validation croisée")
-cur.texte(
-    "Nous avons construit sept modèles qui couvrent les grandes familles de la classification : un modèle "
-    "bayésien (bayésien naïf gaussien), un modèle linéaire (régression logistique multinomiale), un modèle à "
-    "base d'arbres (forêt aléatoire de 300 arbres ; Breiman, 2001), un modèle fondé sur les instances (KNN, "
-    "k = 3 pondéré par la distance, comme dans l'article), un SVM à noyau gaussien (Cortes et Vapnik, 1995), "
-    "un perceptron multicouche (256 neurones cachés) et un réseau convolutif proche de LeNet (LeCun et al., "
-    "1998), avec deux blocs de convolutions 3 x 3, du max-pooling et du dropout, entraîné avec Adam "
-    "(Kingma et Ba, 2015). Ils sont comparés avec leurs réglages par défaut, sur les mêmes 5 plis.")
-cur.legende("Tableau", "Comparaison des sept modèles en validation croisée à 5 plis (sous-échantillon "
-                       "d'apprentissage)")
-lignes = [[nom, v(r["acc"], 1), v(r["sd"], 1), v(r["f1"], 1), v(r["fit_s"], 1) if r["fit_s"] < 10 else v(r["fit_s"], 0)]
-          for nom, r in cv.items()]
-cur.tableau(["Modèle", "Accuracy (%)", "Écart-type (points)", "F1 macro (%)", "Apprentissage (s)"], lignes,
-            [5.6, 2.6, 3, 2.6, 2.7], modele=doc.tables[2])
-premier, second = ordre_cv[0], ordre_cv[1]
-cur.texte(
-    f"Le classement est net (tableau ci-dessus et §fig:comp§ en annexe 3). Le réseau convolutif arrive en tête "
-    f"avec {v(cv['Réseau convolutif (CNN)']['acc'], 1)} % de bonnes réponses, suivi du SVM "
-    f"({v(cv['SVM RBF']['acc'], 1)} %) puis du KNN ({v(cv['KNN (k = 3)']['acc'], 1)} %). Les écarts-types entre plis restent faibles (moins d'un demi-point pour "
-    "la plupart des modèles) : le classement ne dépend pas du découpage. Le bayésien naïf ferme la marche, "
-    "ce qui s'explique : il suppose les variables indépendantes, ce qui n'est pas le cas des pixels, même "
-    "après l'ACP. La régression logistique, qui ne trace que des frontières linéaires, plafonne vers 91 %, "
-    "un niveau proche des 88 % de LeCun et al. (1998). Le F1 macro suit exactement l'accuracy, signe "
-    "qu'aucun chiffre n'est sacrifié. Le temps de calcul compte aussi : le réseau convolutif est de loin le "
-    "plus long à entraîner, alors que le KNN n'apprend rien mais doit comparer chaque image à toutes les "
-    "autres au moment de prédire.")
-
-cur.titre("8.3 Choix du modèle et ajustement des hyperparamètres")
-best_svm = gs_svm.values.max()
-cur.texte(
-    "Deux modèles se détachent : le réseau convolutif, le plus précis, et le SVM, le meilleur des modèles "
-    "« classiques », celui que retient l'article. Nous les avons ajustés tous les deux par grid search (§fig:gs§) en "
-    "validation croisée à 3 plis, sur le même sous-échantillon, pour voir si le réglage pouvait combler "
-    f"l'écart. Pour le SVM, nous avons croisé quatre valeurs de C (1 à 50) et six valeurs de gamma (la valeur « scale » de scikit-learn, puis de 0,01 à 0,08). Le "
-    f"meilleur couple est C = {v(sp['C'], 0)} et gamma = {sp['gamma'] if isinstance(sp['gamma'], str) else v(sp['gamma'], 2)}, "
-    f"avec {v(C['svm_gs_acc'], 2)} % contre {v(C['svm_defaut_acc_cv3'], 2)} % pour le réglage par défaut. "
-    "Pour le réseau convolutif, nous avons croisé deux taux d'apprentissage et trois taux de dropout. "
-    f"Le meilleur réglage (taux d'apprentissage {v(cp['lr'], 3)}, dropout {v(cp['dropout'], 2)}) atteint "
-    f"{v(C['cnn_gs_acc'], 2)} %. Le taux d'apprentissage compte plus que le dropout : passer de 0,001 à 0,003 "
-    "fait gagner environ 0,6 point, alors que le dropout ne change le score que de quelques dixièmes.")
-cur.image(FIG / "fig8_3_gridsearch.png", 15)
-FIGS["gs"] = cur.legende("Figure", "Grid search : accuracy moyenne en validation croisée à 3 plis pour chaque combinaison "
-                      "d'hyperparamètres")
-cur.texte(
-    "Le réglage fait gagner près d'un point au SVM et environ 0,7 point au réseau convolutif : l'écart entre les "
-    "deux ne se resserre pas. Nous retenons donc le réseau convolutif. Pour l'entraînement final sur les 59 922 images, nous l'avons laissé apprendre "
-    "plus longtemps (12 époques) et nous avons ajouté une augmentation de données : à chaque passage, les "
-    "images sont légèrement tournées (± 10°), agrandies ou réduites (± 10 %) et décalées (± 2 pixels). Cette "
-    "technique, classique sur MNIST (Simard et al., 2003), apprend au modèle que ces petites variations "
-    "ne changent pas le chiffre. Elle est surtout utile pour l'application, où les chiffres dessinés sont "
-    "moins bien centrés que ceux de MNIST.")
-
-cur.titre("8.4 Prédiction sur le jeu de test")
-cur.legende("Tableau", "Résultats sur les 10 000 images de test (modèles appris sur 59 922 images)")
-lignes = [[nom, r_["param"], v(r_["acc"], 2), v(r_["err"], 2), v(r_["f1"], 2)] for nom, r_ in [
-    (n, {**T[n], "param": "réglage choisi" if "ajusté" in n else "par défaut"}) for n in T]]
-cur.tableau(["Modèle", "Paramètres", "Accuracy (%)", "Erreur (%)", "F1 macro (%)"], lignes,
-            [5.6, 3.2, 2.6, 2.4, 2.6], modele=doc.tables[2])
-cur.texte(
-    f"Sur le test, le réseau convolutif ajusté ne se trompe que sur {n_err_cnn} images sur 10 000, soit "
-    f"{v(cnn['err'], 2)} % d'erreur. Le SVM ajusté fait {v(svm['err'], 2)} %, mieux que les 2,08 % de "
-    "l'article alors que nous n'avons jamais utilisé le test pour le régler. Tous les scores sont meilleurs "
-    "qu'en validation croisée, car les modèles disposent cette fois de cinq fois plus d'images pour apprendre. "
-    "L'ordre change peu : seul le perceptron multicouche remonte, de "
-    f"{v(cv['Perceptron multicouche']['acc'], 1)} % à {v(T['Perceptron multicouche']['acc'], 1)} %, "
-    "car c'est le modèle qui profite le plus d'un grand volume de données. Notre réseau convolutif fait mieux "
-    "que LeNet-5 (0,95 %) et s'approche des meilleurs résultats publiés (environ 0,2 %), obtenus avec des "
-    "réseaux plus profonds ou des comités de plusieurs réseaux.")
-if net:
-    cur.texte(
-        f"Le retrait des {C6['suspects_n']} étiquettes suspectes (partie 6) a un effet très faible : appris sur "
-        f"les 60 000 images d'origine, le même SVM fait {net['n_erreurs_sans']} erreurs sur le test, contre "
-        f"{net['n_erreurs_avec']} après nettoyage. Ce résultat est cohérent : 78 images sur 60 000 pèsent peu, "
-        "et un modèle bien régularisé tolère quelques erreurs d'étiquetage. Le nettoyage reste justifié, car il "
-        "ne coûte rien et évite d'apprendre des associations fausses.")
-cur.image(FIG / "fig8_4_confusion_cnn.png", 8.5)
-FIGS["mc"] = cur.legende("Figure", "Matrice de confusion du réseau convolutif sur le test, en % de chaque classe réelle")
-cur.texte(
-    "La matrice de confusion (§fig:mc§) montre que les erreurs restantes sont dispersées. Les plus fréquentes sont "
-    f"{conf[0].replace(')', ' images)')}, {conf[1].replace(')', ' images)')} et {conf[2].replace(')', ' images)')} : on retrouve des chiffres de forme proche, déjà repérés lors de "
-    "l'exploration (corrélation des images moyennes, t-SNE). Les images mal classées (§fig:err§, annexe 3) sont "
-    "souvent difficiles à lire, même pour nous.")
-
-cur.titre("8.5 Test sur nos propres chiffres")
-cur.texte(
-    "Un bon score sur MNIST ne garantit pas que le modèle reconnaîtra n'importe quelle écriture. Nous l'avons "
-    f"donc testé sur des chiffres extérieurs. D'abord, {EXT['n_images']} chiffres écrits avec "
-    f"{EXT['n_polices']} polices de Windows, dont 8 imitent l'écriture manuscrite. Ils passent par la même "
-    "chaîne de préparation que MNIST : recadrage, réduction dans une boîte de 20 x 20 pixels, centrage selon "
-    f"le centre de masse. Le modèle en reconnaît {round(EXT['accuracy_pct'] * EXT['n_images'] / 100)} sur {EXT['n_images']} "
-    f"({v(EXT['par_style']['manuscrit'], 0)} % pour les polices manuscrites, "
-    f"{v(EXT['par_style']['imprimerie'], 0)} % pour les polices d'imprimerie ; §fig:ext§ en annexe 3). "
-    "La seule erreur est un 1 de la police MV Boli, lu comme un 7 : son trait de tête très marqué rappelle la "
-    f"barre d'un 7. Ensuite, nous avons tracé les dix chiffres à la souris dans l'application : "
-    f"{DESSIN['n_ok']} sur {DESSIN['n']} sont reconnus. Ces bons résultats tiennent en partie à "
-    "l'augmentation de données et à une préparation des images identique à celle de MNIST. Il faut toutefois "
-    "les nuancer : les chiffres des polices sont propres et bien formés, et dix dessins ne font pas un test "
-    "statistique. Les écritures européennes (7 barré, 1 avec un long empattement), absentes de MNIST comme le "
-    "rappelait la carte de la partie 5, restent le cas le plus risqué : notre photo d'un 7 barré n'a été "
-    "reconnue qu'après une correction de l'application (annexe 4).")
-cur.texte(
-    "Pour que chacun puisse faire ce test, nous avons mis en ligne une application Streamlit "
-    f"([mnist-reconnaissance-chiffres.streamlit.app]({APP}), présentée en annexe 4) : on y dessine un "
-    "chiffre, on tire une image du test ou on "
-    "importe une photo. Les premiers essais ont montré que le classifieur répond toujours un chiffre, même "
-    "devant un cadre rempli ou une étoile. L'application filtre donc les dessins : elle refuse un tracé qui "
-    "couvre plus de 45 % de l'image, puis un second réseau, entraîné à distinguer les chiffres de dessins "
-    f"quelconques, écarte le reste ({v(DET['chiffres_test_acceptes_pct'], 1)} % des chiffres du test acceptés, "
-    f"{v(DET['non_chiffres_rejetes_pct'], 1)} % des dessins quelconques refusés).")
-supprimer(p8)
-
-# ---------------------------------------------------------------------------
-# Recommandations et conclusion
-# ---------------------------------------------------------------------------
-p = trouver("À compléter – recommandations")
-cur = Curseur(p)
-for t in [
-    "**Choisir un réseau convolutif** pour reconnaître des chiffres manuscrits. Il est à la fois le plus précis "
-    f"({v(cnn['err'], 2)} % d'erreur) et rapide à l'usage, une fois entraîné. Si l'on ne peut pas entraîner de "
-    "réseau, le SVM à noyau gaussien sur 50 composantes principales est la meilleure solution classique.",
-    "**Régler les modèles par validation croisée et réserver le jeu de test à l'évaluation finale.** C'est la "
-    "seule façon d'annoncer une performance crédible, et c'est le principal défaut de l'article étudié.",
-    "**Donner un intervalle de confiance** avec chaque performance. Le bootstrap le fait simplement et permet "
-    "de savoir si l'écart entre deux modèles est réel.",
-    "**Tester le modèle sur des données proches de l'usage réel** avant de le déployer. Pour aller plus loin, il "
-    "faudrait l'entraîner aussi sur des écritures européennes (7 barré, 1 avec empattement), par exemple "
-    "avec EMNIST, et sur des chiffres photographiés.",
-    "**Surveiller la qualité des étiquettes**, même dans un jeu de données de référence : deux modèles "
-    "indépendants suffisent à repérer la plupart des erreurs grossières.",
-]:
-    cur.texte(t, puce=True)
-supprimer(p)
-
-p = trouver("À compléter – conclusion")
-cur = Curseur(p)
-cur.texte(
-    "Ce projet nous a fait parcourir toutes les étapes d'une étude de data mining sur un jeu de données que "
-    "tout le monde croit connaître. Les contrôles montrent que MNIST est propre sur le plan technique, mais "
-    f"l'analyse des anomalies a tout de même révélé {C6['suspects_n']} étiquettes probablement fausses. "
-    "L'exploration a montré que l'information est très redondante, ce qui a guidé la sélection des "
-    "prédicteurs par ACP.")
-cur.texte(
-    f"Parmi les sept modèles comparés, le réseau convolutif est le meilleur : {v(cnn['acc'], 2)} % de bonnes "
-    f"réponses sur 10 000 images jamais vues, avec un intervalle de confiance bootstrap de "
-    f"[{v(b_cnn[1], 2)} % ; {v(b_cnn[2], 2)} %]. Il divise par {v(2.08 / cnn['err'], 0)} l'erreur du "
-    "meilleur modèle de l'article, avec un protocole plus rigoureux. Le test sur nos propres chiffres est "
-    "encourageant, puisque presque tous sont reconnus, mais il porte sur des chiffres bien formés : un modèle "
-    "ne vaut que pour des données qui ressemblent à celles de son apprentissage. "
-    "Il reste à l'entraîner sur des écritures plus variées, voire sur des lettres manuscrites.")
-supprimer(p)
-
-# ---------------------------------------------------------------------------
-# Références (ordre alphabétique)
-# ---------------------------------------------------------------------------
-NOUVELLES = {
-    "Breiman": "Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.",
-    "Cortes": "Cortes, C. & Vapnik, V. (1995). Support-vector networks. Machine Learning, 20(3), 273-297.",
-    "Efron": "Efron, B. & Tibshirani, R. J. (1993). An introduction to the bootstrap. Chapman & Hall.",
-    "Kingma": "Kingma, D. P. & Ba, J. (2015). Adam: A method for stochastic optimization. International "
-              "Conference on Learning Representations (ICLR).",
-    "Paszke": "Paszke, A. et al. (2019). PyTorch: An imperative style, high-performance deep learning library. "
-              "Advances in Neural Information Processing Systems (NeurIPS), 32.",
-    "Simard": "Simard, P. Y., Steinkraus, D. & Platt, J. C. (2003). Best practices for convolutional neural "
-              "networks applied to visual document analysis. International Conference on Document Analysis "
-              "and Recognition (ICDAR), 958-963.",
-}
-h = trouver("Références bibliographiques", "Heading 1")
-refs = []
-el = h._p.getnext()
-from docx.text.paragraph import Paragraph  # noqa: E402
-while el is not None:
-    par = Paragraph(el, h._parent)
-    if el.tag.endswith("}p") and par.style.name.startswith("Heading"):
-        break
-    if el.tag.endswith("}p") and par.text.strip():
-        refs.append(par)
-    el = el.getnext()
-for cle, texte in NOUVELLES.items():
-    suivant = next((r for r in refs if r.text > texte), None)
-    if suivant is None:
-        cur = Curseur(refs[-1]); nouv = cur.texte(texte)
-    else:
-        from outils_docx import _nouveau_p, _runs  # noqa: E402
-        nouv = _nouveau_p(suivant, avant=True)
-        nouv.paragraph_format.space_after = suivant.paragraph_format.space_after
-        _runs(nouv, texte)
-    pp = nouv._p.get_or_add_pPr()
-    modele_ppr = refs[0]._p.pPr
-    if modele_ppr is not None:
-        import copy  # noqa: E402
-        nouv._p.remove(pp)
-        nouv._p.insert(0, copy.deepcopy(modele_ppr))
-    refs = sorted(refs + [nouv], key=lambda r: r.text)
-
-# ---------------------------------------------------------------------------
-# Acronymes
-# ---------------------------------------------------------------------------
-import copy  # noqa: E402
 ta = doc.tables[0]
-existants = [r.cells[0].text.strip() for r in ta.rows]
-for sigle, sens in [("VC", "Validation croisée"), ("F1", "Moyenne harmonique de la précision et du rappel"),
-                    ("ReLU", "Rectified Linear Unit (fonction d'activation)")]:
-    if sigle in existants:
-        continue
-    tr = copy.deepcopy(ta.rows[-1]._tr)
+gabarit = copy.deepcopy(ta.rows[1]._tr)
+for r in list(ta.rows)[1:]:
+    ta._tbl.remove(r._tr)
+for sigle, sens in ACRONYMES:
+    tr = copy.deepcopy(gabarit)
     ta._tbl.append(tr)
-    row = ta.rows[-1]
-    for c, t in zip(row.cells, [sigle, sens]):
+    for c, t in zip(ta.rows[-1].cells, [sigle, sens]):
         for r in c.paragraphs[0].runs[1:]:
             r._r.getparent().remove(r._r)
         c.paragraphs[0].runs[0].text = t
-# tri alphabétique des lignes (hors en-tête)
-lignes_tr = [r._tr for r in ta.rows[1:]]
-for tr in lignes_tr:
-    ta._tbl.remove(tr)
-for tr in sorted(lignes_tr, key=lambda tr: "".join(t.text for t in tr.iter(
-        "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")).upper()):
-    ta._tbl.append(tr)
 
-# ---------------------------------------------------------------------------
-# Annexes
-# ---------------------------------------------------------------------------
-p = trouver("À compléter – insérer le diagramme de Gantt")
-cur = Curseur(p)
-cur.image(FIG / "figA1_gantt.png", 16.5)
-FIGS["gantt"] = cur.legende("Figure", "Diagramme de Gantt du déroulement de la SAÉ (semaines du 28 septembre au 11 décembre 2026)")
-supprimer(p)
-
-p = trouver("L'ensemble du code est fourni dans le notebook")
-remplacer_paragraphe(p, (
-    f"Tout le code est sur GitHub, dans le dépôt [sae503-mnist-reconnaissance-chiffres]({GH}). Chaque lien "
-    "ci-dessous ouvre le fichier complet."))
-cur = Curseur(p)
-for chemin, role in [
-        ("notebooks/SAE503_MNIST_exploration.ipynb", "parties 3 à 5 : présentation, qualité, exploration"),
-        ("notebooks/SAE503_MNIST_anomalies.ipynb", "partie 6 : détection d'anomalies"),
-        ("scripts/modelisation.py", "parties 7 et 8 : bootstrap, sélection, modèles, grid search, test"),
-        ("scripts/cnn.py", "réseau convolutif (PyTorch)"),
-        ("scripts/test_chiffres_externes.py", "test sur les chiffres écrits avec des polices"),
-        ("scripts/detecteur_non_chiffre.py", "détecteur « chiffre / pas un chiffre » de l'application"),
-        ("app/app.py", "application Streamlit"),
-]:
-    cur.texte(f"[{chemin}]({gh(chemin)}) : {role}", puce=True)
-cur.texte("Nous reproduisons ici trois extraits courts. Premier extrait : la lecture des fichiers IDX avec "
-          "contrôle de l'en-tête.")
-dernier_code = [q for q in doc.paragraphs if q.text.strip().startswith("return magique, dims")][0]
-EXTRAITS = [
-    ("Deuxième extrait : le bootstrap de l'accuracy et de l'écart entre les deux modèles (partie 7).", [
-        "tirages = rng.integers(0, n, size=(B, n))",
-        "boot_cnn = 100 * ok_cnn[tirages].mean(1)",
-        "boot_svm = 100 * ok_svm[tirages].mean(1)",
-        "boot_diff = boot_cnn - boot_svm",
-        "ic = np.percentile(boot_diff, [2.5, 97.5])",
-    ]),
-    ("Troisième extrait : le grid search du SVM en validation croisée (partie 8).", [
-        "grille = {\"svc__C\": [1, 5, 10, 50], \"svc__gamma\": [\"scale\", 0.01, 0.02, 0.04, 0.06, 0.08]}",
-        "pipe = make_pipeline(PCA(50), SVC())",
-        "gs = GridSearchCV(pipe, grille, cv=StratifiedKFold(3, shuffle=True), scoring=\"accuracy\")",
-        "gs.fit(X_sous_echantillon, y_sous_echantillon)",
-        "svm_final = make_pipeline(PCA(50), SVC(**params)).fit(X_train, y_train)",
-    ]),
-]
-for intro, lignes_code in EXTRAITS:
-    cur = Curseur(dernier_code)
-    cur.texte(intro)
-    for l in lignes_code:
-        nouv = copy.deepcopy(dernier_code._p)
-        cur.dernier._p.addnext(nouv)
-        par = Paragraph(nouv, dernier_code._parent)
-        for r in par.runs[1:]:
-            r._r.getparent().remove(r._r)
-        par.runs[0].text = l
-        cur.dernier = par
-    dernier_code = cur.dernier
-
-p = [q for q in doc.paragraphs if "Part d'images signalées" in q.text and q.style.name == "Legende figure"][0]
-cur = Curseur(p)
-cur.image(FIG / "fig8_2_comparaison_modeles.png", 16.5)
-FIGS["comp"] = cur.legende("Figure", "Accuracy en validation croisée à 5 plis (gauche) et temps d'apprentissage (droite) des sept "
-                      "modèles")
-cur.image(FIG / "fig8_5_erreurs_cnn.png", 16.5)
-FIGS["err"] = cur.legende("Figure", "Images du test mal classées par le réseau convolutif avec la plus forte confiance "
-                      "(chiffre réel → chiffre prédit, confiance)")
-cur.image(FIG / "fig8_6_chiffres_externes.png", 13)
-FIGS["ext"] = cur.legende("Figure", "Chiffres écrits avec 12 polices de Windows : chiffre prédit au-dessus de chaque image "
-                      "(vert : correct, rouge : erreur)")
-cur.titre("Annexe 4 – Application en ligne")
-cur.texte(f"L'application est accessible ici : [mnist-reconnaissance-chiffres.streamlit.app]({APP}). Son code "
-          f"est dans [app/app.py]({gh('app/app.py')}). Elle a quatre onglets :")
-for t in ["**Dessiner** : on trace un chiffre à la souris ou au doigt, et le modèle affiche le chiffre reconnu, "
-          "sa confiance et les probabilités des dix classes (figure suivante) ;",
-          "**Images MNIST** : on tire au hasard une image du jeu de test et on compare la réponse du modèle à la "
-          "bonne réponse ;",
-          "**Importer une image** : on envoie la photo d'un chiffre écrit sur une feuille, prise au téléphone ;",
-          "**Le modèle** : les résultats sur le test, l'intervalle de confiance et l'erreur par chiffre."]:
-    cur.texte(t, puce=True)
-cur.image(FIG / "figA4_application_chiffre.png", 15.5)
-FIGS["app1"] = cur.legende("Figure", "Application en ligne : un 3 dessiné à la souris est reconnu")
-cur.texte("Quand le dessin n'est pas un chiffre (cadre rempli, gribouillis, lettre), l'application le dit au "
-          "lieu d'inventer une réponse :")
-cur.image(FIG / "figA4_application_refus.png", 15.5)
-FIGS["app2"] = cur.legende("Figure", "Application en ligne : un cadre entièrement rempli est refusé")
-cur.texte("**Le cas des photos.** Notre premier essai avec une vraie photo a échoué. Nous avions écrit un 7 "
-          "barré au stylo bille, à la française, et l'avions photographié au téléphone. L'application a répondu "
-          "« pas un chiffre ». En regardant l'image transmise au modèle (§fig:photo§, au centre), nous avons "
-          "compris : la préparation avait été réglée pour un chiffre au feutre sur une feuille bien blanche. "
-          "Sur la photo, le papier est gris (niveau 168 sur 255) et plus sombre dans un coin. Tout le fond "
-          "avait donc été pris pour de l'encre, et le chiffre ne formait plus qu'une petite tache au milieu "
-          "d'un rectangle gris. Le modèle n'avait jamais vu le 7.")
-cur.texte("Nous avons ajouté une préparation propre aux photos "
-          f"([scripts/pretraitement.py]({gh('scripts/pretraitement.py')}), fonction photo_vers_mnist). "
-          "Elle estime la couleur du papier autour de chaque point et la soustrait, ce qui efface les ombres. "
-          "Elle sépare ensuite l'encre du papier par le seuil d'Otsu et retire les petites taches. Enfin, elle "
-          "épaissit le trait. Un stylo fin sur une grande photo devient presque invisible une fois réduit à "
-          "20 pixels, alors que dans MNIST l'épaisseur du trait vaut environ 13 % de la hauteur du chiffre "
-          "(médiane mesurée sur 2 000 images du test). Avec cette correction, le même 7 barré est reconnu à "
-          f"{v(PHOTO['nouveau']['confiance_pct'], 0)} % (à droite). Pour vérifier que ce n'était pas un coup "
-          f"de chance, nous avons fabriqué {PHOTO['fausses_photos']['n']} fausses photos (les chiffres des 12 "
-          "polices, au trait fin, sur un papier gris avec une ombre et une tache) : "
-          f"{PHOTO['fausses_photos']['justes']} sont bien lues. La seule erreur est le 1 de "
-          "MV Boli, déjà mal lu dans le test sur les polices. Cet épisode nous a appris qu'un bon score sur "
-          "MNIST ne dit rien de la façon dont les images arrivent au modèle : dans une application réelle, la "
-          "préparation des données compte autant que le classifieur.")
-cur.image(FIG / "figA4_photo.png", 15.5)
-FIGS["photo"] = cur.legende("Figure", "Photo d'un 7 barré : image vue par le modèle avant et après la correction de "
-                        "la préparation des photos")
-
-
-# ---------------------------------------------------------------------------
-# Numérotation des figures et mise à jour des renvois
-# ---------------------------------------------------------------------------
-import re  # noqa: E402
-W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-legendes = [q for q in doc.paragraphs if q.style.name == "Legende figure" and "SEQ Figure" in q._p.xml]
-numero = {id(q._p): i + 1 for i, q in enumerate(legendes)}
-for q in legendes:
-    for f in q._p.iter(W + "fldSimple"):
-        if "SEQ Figure" in f.get(W + "instr"):
-            for t in f.iter(W + "t"):
-                t.text = str(numero[id(q._p)])
-ancien_vers_nouveau = {i + 1: numero[id(q._p)] for i, q in enumerate(ANCIENNES)}
-cle_vers_num = {k: numero[id(q._p)] for k, q in FIGS.items()}
-print("renumérotation des anciennes figures :", ancien_vers_nouveau)
-print("nouvelles figures :", cle_vers_num)
-legendes_ids = {id(q._p) for q in legendes}
-for q in doc.paragraphs:
-    if id(q._p) in legendes_ids or q.style.name == "table of figures":
-        continue
-    for t in q._p.iter(W + "t"):
-        if t.text is None:
-            continue
-        txt = t.text
-        if "§fig:" in txt:
-            txt = re.sub(r"§fig:(\w+)§", lambda m: f"figure {cle_vers_num[m.group(1)]}", txt)
-        elif q._p in ANCIENS_P:
-            txt = re.sub(r"([Ff]igures? )(\d+)", lambda m: m.group(1) + str(ancien_vers_nouveau.get(int(m.group(2)), int(m.group(2)))), txt)
-        t.text = txt
-
-# ---------------------------------------------------------------------------
-# Pas de page blanche : sauts de page explicites -> « saut de page avant » sur le titre suivant
-# ---------------------------------------------------------------------------
-from docx.text.paragraph import Paragraph as _P  # noqa: E402
-_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+# Pas de page blanche dans les listes : sauts explicites -> « saut de page avant »
 for titre in ["Liste des figures", "Liste des tableaux", "Liste des acronymes"]:
     cible = next((q for q in doc.paragraphs if q.text.strip() == titre), None)
-    if cible is None:
-        continue
     prec = cible._p.getprevious()
-    while prec is not None and prec.tag == _W + "p" and not "".join(t.text or "" for t in prec.iter(_W + "t")).strip():
-        a_saut = any(br.get(_W + "type") == "page" for br in prec.iter(_W + "br"))
-        suivant = prec.getprevious()
+    while prec is not None and prec.tag == W + "p" and not "".join(t.text or "" for t in prec.iter(W + "t")).strip():
+        a_saut = any(br.get(W + "type") == "page" for br in prec.iter(W + "br"))
+        avant = prec.getprevious()
         if a_saut:
             prec.getparent().remove(prec)
             cible.paragraph_format.page_break_before = True
-        prec = suivant
+        prec = avant
+
 
 # ---------------------------------------------------------------------------
-# Police Times New Roman partout, puis enregistrement
+# Outils d'écriture du corps
 # ---------------------------------------------------------------------------
+cur = Curseur(ancre)
+NUM = {"Figure": 0, "Tableau": 1}          # le tableau 1 (acronymes) est avant le corps
+REF = {}
+
+
+def titre(texte, niveau=1, saut=False):
+    p = cur.titre(texte, niveau)
+    if saut:
+        p.paragraph_format.page_break_before = True
+    return p
+
+
+def _indices(par):
+    """Notation _{…} et ^{…} dans le texte -> vrais indices / exposants Word."""
+    motif = re.compile(r"(_\{[^}]*\}|\^\{[^}]*\})")
+    for r in list(par.runs):
+        if not motif.search(r.text):
+            continue
+        morceaux = [m for m in motif.split(r.text) if m]
+        rpr = r._r.rPr
+        precedent = r._r
+        for m in morceaux:
+            nouveau = OxmlElement("w:r")
+            if rpr is not None:
+                nouveau.append(copy.deepcopy(rpr))
+            t = OxmlElement("w:t")
+            t.text = m[2:-1] if motif.fullmatch(m) else m
+            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            nouveau.append(t)
+            if motif.fullmatch(m):
+                rpr_n = nouveau.get_or_add_rPr()
+                va = OxmlElement("w:vertAlign")
+                va.set(qn("w:val"), "subscript" if m[0] == "_" else "superscript")
+                rpr_n.append(va)
+            precedent.addnext(nouveau)
+            precedent = nouveau
+        r._r.getparent().remove(r._r)
+    return par
+
+
+def texte(t, puce=False):
+    t = re.sub(r"(\d) (\d{3})\b", "\\1\u202f\\2", t)          # 59 922 : pas de coupure de ligne
+    return _indices(cur.texte(t, puce=puce))
+
+
+def eq(lineaire):
+    """Formule en UnicodeMath, convertie en équation Word par word_maj.ps1."""
+    p = cur.texte("EQ::" + lineaire)
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(2)
+    p.paragraph_format.space_after = Pt(4)
+    p.paragraph_format.keep_with_next = False
+    return p
+
+
+def figure(cle, fichier, largeur, legende):
+    cur.image(FIG / fichier, largeur)
+    NUM["Figure"] += 1
+    REF[f"fig:{cle}"] = NUM["Figure"]
+    cur.legende("Figure", legende)
+
+
+def tableau(cle, legende, entetes, lignes, largeurs):
+    NUM["Tableau"] += 1
+    REF[f"tab:{cle}"] = NUM["Tableau"]
+    cur.legende("Tableau", legende)
+    t = cur.tableau(entetes, lignes, largeurs, modele=MODELE_TAB)
+    for i, row in enumerate(t.rows):          # le tableau reste sur une seule page
+        trpr = row._tr.get_or_add_trPr()
+        trpr.append(OxmlElement("w:cantSplit"))
+        if i < len(t.rows) - 1:
+            for c in row.cells:
+                for q in c.paragraphs:
+                    q.paragraph_format.keep_with_next = True
+
+
+def code(lignes):
+    for ligne in lignes:
+        p = cur._suivant()
+        p.paragraph_format.space_after = Pt(0)
+        p.paragraph_format.line_spacing = 1.0
+        r = p.add_run(ligne)
+        r.font.name = "Courier New"
+        r.font.size = Pt(8.5)
+    cur.dernier.paragraph_format.space_after = Pt(6)
+
+
+# ===========================================================================
+# INTRODUCTION
+# ===========================================================================
+titre("Introduction")
+texte("Lire automatiquement des chiffres écrits à la main est un problème ancien de l'apprentissage "
+      "automatique : tri du courrier, lecture des chèques, saisie de formulaires (LeCun et al., 1998). Le jeu "
+      "de données MNIST est devenu la référence pour comparer les méthodes de classification d'images "
+      "(Deng, 2012).")
+texte("Ce rapport suit les étapes d'un processus de data mining. Nous décrivons d'abord l'organisation du "
+      "projet et la bibliographie (parties 1 et 2), puis les données, leur qualité et leur exploration "
+      "(parties 3 à 5). Nous traitons ensuite les anomalies (partie 6) et le bootstrap (partie 7). La partie 8 "
+      "compare cinq modèles de classification, dont nous donnons les formules, et détaille l'ajustement du "
+      "meilleur d'entre eux, un réseau de neurones convolutif. Notre question est simple : quel modèle "
+      "reconnaît le mieux un chiffre manuscrit qu'il n'a jamais vu, et avec quelle précision ?")
+
+# ===========================================================================
+# 1. GESTION DE PROJET
+# ===========================================================================
+titre("1. Gestion de projet")
+texte("Le diagramme de Gantt est en annexe 1. Le projet s'étend sur onze semaines, du 28 septembre au "
+      "11 décembre 2026. Le code, les données et les résultats sont rangés dans un dossier partagé (Google "
+      f"Drive), puis publiés sur [GitHub]({GH}). **Ayi AMAVIGAN** a pris en charge la présentation, la qualité "
+      "et l'exploration des données ainsi que la détection d'anomalies (parties 3 à 6). **Aboubakar "
+      "COULIBALY** s'est occupé du bootstrap, de la classification, de l'application et de la mise en forme "
+      "(parties 7 et 8). La bibliographie et la relecture ont été faites ensemble. La §fig:flow§ montre "
+      "l'enchaînement des tâches et les deux points de décision du projet.")
+figure("flow", "fig1_flowchart.png", 9.5, "Flowchart des tâches du projet")
+
+# ===========================================================================
+# 2. BIBLIOGRAPHIE
+# ===========================================================================
+titre("2. Bibliographie")
+titre("2.1 Résumé de l'article de référence", 2)
+texte("*Rana, Kabir et Sobur (2023), « Comparison of the error rates of MNIST datasets using different type "
+      "of machine learning model ».* Les auteurs comparent trois familles de modèles sur MNIST : SVM, KNN et "
+      "réseau de neurones à une couche cachée. Les 784 pixels sont ramenés entre 0 et 1, puis chaque famille "
+      "est testée avec plusieurs réglages (noyau et gamma pour le SVM, nombre de voisins pour le KNN, nombre "
+      "de neurones et activation pour le réseau). Le SVM à noyau gaussien (RBF) obtient la plus faible "
+      "erreur, 2,08 %, devant le KNN à 3 voisins (2,82 %) et le réseau de neurones (3,80 %) (§fig:rana§).")
+figure("rana", "fig2_article_rana2023_fig4.png", 9, "Meilleur taux d'erreur par famille de modèles "
+       "(Rana et al., 2023, fig. 4)")
+texte("**Limites.** Les réglages sont choisis directement sur le jeu de test, ce qui rend les erreurs "
+      "annoncées optimistes. Aucun réseau convolutif n'est testé, alors que c'est la méthode de référence "
+      "pour les images. Nous avons donc réglé nos modèles par validation croisée et gardé le test pour "
+      "l'évaluation finale.")
+titre("2.2 Recherche bibliographique", 2)
+texte("MNIST a été créé par LeCun et al. (1998) à partir des bases manuscrites du NIST (Grother, 1995). Le "
+      "§tab:biblio§ situe l'article étudié parmi d'autres résultats publiés sur le même jeu de test. Northcutt "
+      "et al. (2021) ont aussi montré que quelques étiquettes de MNIST sont fausses, ce qui justifie notre "
+      "recherche d'anomalies.")
+tableau("biblio", "Taux d'erreur publiés sur le jeu de test MNIST", ["Référence", "Méthode", "Erreur (%)"], [
+    ("LeCun et al. (1998)", "Classifieur linéaire", "12,0"),
+    ("LeCun et al. (1998)", "KNN (distance euclidienne)", "5,0"),
+    ("Rana et al. (2023)", "Réseau de neurones, 150 neurones", "3,8"),
+    ("Rana et al. (2023)", "KNN, k = 3", "2,8"),
+    ("Rana et al. (2023)", "SVM à noyau gaussien", "2,1"),
+    ("LeCun et al. (1998)", "Réseau convolutif LeNet-5", "0,95"),
+    ("Cireşan et al. (2012)", "Comité de réseaux convolutifs profonds", "0,23"),
+], [5, 8.5, 2.5])
+
+# ===========================================================================
+# 3. DONNÉES
+# ===========================================================================
+titre("3. Présentation des données")
+texte("MNIST a été construit par Yann LeCun, Corinna Cortes et Christopher Burges (AT&T Bell Labs, 1998). "
+      "Les chiffres viennent de formulaires remplis au début des années 1990 par des employés du Census "
+      "Bureau et par des lycéens américains, puis numérisés par le NIST. Chaque chiffre a été réduit dans une "
+      "boîte de 20 × 20 pixels, puis centré dans une image de 28 × 28 pixels. Les personnes du test ne sont "
+      "pas celles de l'apprentissage : le test mesure donc bien la capacité à lire une écriture inconnue. "
+      "Nous avons utilisé les quatre fichiers officiels au format IDX (60 000 images d'apprentissage, 10 000 "
+      "de test, chacune avec son étiquette). Un échantillon d'images est donné en annexe 3.")
+tableau("typo", "Typologie des variables", ["Variable", "Rôle", "Type", "Valeurs"], [
+    ("pixel_0 à pixel_783", "prédicteurs (784)", "quantitative discrète", "niveau de gris de 0 (fond) à 255 (encre)"),
+    ("label", "variable cible", "qualitative, 10 modalités", "chiffre de 0 à 9"),
+], [3.6, 3.2, 3.8, 5.4])
+texte("Il s'agit donc d'un problème de **classification supervisée** : prédire une variable qualitative à "
+      "10 classes à partir de 784 variables quantitatives.")
+
+# ===========================================================================
+# 4. QUALITÉ
+# ===========================================================================
+titre("4. Qualité des données")
+texte("Le §tab:qualite§ résume nos contrôles. Les fichiers sont conformes, sans valeur manquante ni "
+      "doublon. Les classes sont équilibrées : chaque chiffre représente entre 9,0 % (le 5) et 11,2 % (le 1) "
+      "des images, et la répartition est la même dans l'apprentissage et le test (test du χ², p = 0,97). "
+      "L'accuracy est donc une mesure adaptée. Seul point à corriger : 67 pixels des bords valent toujours 0. "
+      "Ils n'apportent aucune information et nous les retirons, ce qui laisse 717 pixels utiles.")
+tableau("qualite", "Synthèse des contrôles de qualité", ["Critère", "Contrôle", "Résultat", "Action"], [
+    ("Intégrité", "En-têtes des fichiers IDX", "conforme", "aucune"),
+    ("Complétude", "Valeurs manquantes", "0", "aucune"),
+    ("Validité", "Pixels dans [0 ; 255], étiquettes dans {0, …, 9}", "conforme", "aucune"),
+    ("Unicité", "Images en double (apprentissage, test, entre les deux)", "0 / 0 / 0", "aucune"),
+    ("Équilibre", "Classe la plus fréquente / la plus rare", "1,24", "aucune"),
+    ("Homogénéité", "Classes apprentissage vs test (χ²)", "p = 0,97", "aucune"),
+    ("Pertinence", "Pixels toujours nuls", "67", "retirés"),
+], [2.8, 7.4, 2.6, 2.6])
+texte("Ces contrôles ne détectent pas les étiquettes fausses ni les chiffres illisibles : c'est le rôle de "
+      "la détection d'anomalies (partie 6).")
+
+# ===========================================================================
+# 5. EXPLORATION
+# ===========================================================================
+titre("5. Exploration des données")
+titre("5.1 Descripteurs statistiques", 2)
+texte("Pour résumer une image, nous utilisons la **quantité d'encre**, c'est-à-dire la somme des niveaux de "
+      "gris divisée par 255 (un nombre de pixels pleins). En moyenne, 80,9 % des pixels d'une image sont "
+      "vides. Le §tab:desc§ montre que les chiffres diffèrent nettement : le 1 utilise en moyenne 59,6 pixels "
+      "d'encre, le 0 plus du double (135,9). Le test de Kruskal-Wallis confirme que l'encre dépend du chiffre "
+      "(p < 0,001). Ce descripteur ne suffit pourtant pas à séparer des chiffres de densité proche, comme le "
+      "4, le 7 et le 9.")
+desc = pd.read_csv(RES / "t5_2_descripteurs_par_classe.csv")
+tableau("desc", "Descripteurs par chiffre (jeu d'apprentissage, moyennes)",
+        ["Chiffre", "Part (%)", "Encre (pixels pleins)", "Écart-type de l'encre", "Largeur (pixels)"],
+        [(int(r.label), v(r.part_pct), v(r.encre_moy), v(r.encre_et), v(r.largeur_moy)) for r in desc.itertuples()],
+        [2.2, 2.4, 3.8, 3.8, 3.2])
+titre("5.2 Visualisations", 2)
+texte("Les images moyennes de chaque chiffre (§fig:moy§, en haut) restent lisibles, ce qui confirme le bon "
+      "centrage. Les images d'écart-type (en bas) montrent où les écritures varient le plus, par exemple "
+      "l'inclinaison du 1 ou la barre du 7.")
+figure("moy", "fig5_2_moyennes_classes.png", 15.5, "Image moyenne (haut) et image d'écart-type (bas) de chaque chiffre")
+texte("L'ACP (§fig:acp§) montre que l'information est très redondante : 44 composantes gardent 80 % de la "
+      "variance et 87 en gardent 90 %, sur 717 pixels utiles. La projection t-SNE, non linéaire, sépare "
+      "bien les dix chiffres, sauf le 4, le 7 et le 9, et le 3, le 5 et le 8, qui restent proches. Nous en "
+      "tirons deux idées pour la partie 8 : une ACP peut réduire fortement le nombre de variables, et des "
+      "modèles non linéaires seront nécessaires.")
+figure("acp", "fig5_4_acp_tsne.png", 16, "Variance expliquée par l'ACP (gauche) et projections de 5 000 images "
+       "par ACP et t-SNE (droite)")
+titre("5.3 Visualisation originale : l'empreinte radiale", 2)
+texte("Pour chaque image, nous avons mesuré la part de l'encre dans 36 secteurs de 10° autour du centre du "
+      "chiffre, puis fait la moyenne par chiffre (§fig:radiale§). Le 0 a une empreinte presque ronde. Le 1 "
+      "concentre son encre dans deux lobes opposés, à cause de l'inclinaison de l'écriture. Les empreintes du "
+      "4 et du 9, ou du 3 et du 5, se ressemblent, ce qui annonce les confusions des modèles.")
+figure("radiale", "fig5_5_empreinte_radiale.png", 13.5, "Empreinte radiale : part de l'encre (%) par secteur "
+       "de 10° autour du centre du chiffre")
+titre("5.4 Carte", 2)
+texte("MNIST ne contient pas de données géographiques. Avec les fonds de carte libres Natural Earth, nous "
+      "avons placé les lieux de l'histoire des données (§fig:carte§) : collecte dans le Maryland (NIST, Census "
+      "Bureau), construction de MNIST dans le New Jersey (Bell Labs), puis auteurs de l'article. Toutes les "
+      "écritures sont américaines : un modèle appris sur MNIST risque d'avoir plus de mal avec les habitudes "
+      "européennes, comme le 7 barré.")
+figure("carte", "fig5_6_carte.png", 13.5, "Des formulaires manuscrits à l'article étudié")
+
+# ===========================================================================
+# 6. ANOMALIES
+# ===========================================================================
+titre("6. Détection d'anomalies")
+texte("Nous avons cherché deux types d'anomalies, uniquement dans le jeu d'apprentissage : les **images "
+      "atypiques** (style rare, trait très épais) et les **étiquettes fausses** (un 4 étiqueté 9, par "
+      "exemple). Le §tab:anom§ résume les méthodes. Pour les images, nous avons combiné une méthode "
+      "univariée (z-score robuste de la quantité d'encre, seuil |z| > 3,5) et trois méthodes multivariées "
+      "appliquées chiffre par chiffre sur 50 composantes principales : l'erreur de reconstruction d'une ACP, "
+      "l'Isolation Forest (Liu et al., 2008) et le LOF (Breunig et al., 2000). Une image est une **anomalie "
+      "forte** si au moins deux des trois méthodes la signalent. Pour les étiquettes, un KNN et un perceptron "
+      "multicouche prédisent chaque image en validation croisée : une étiquette est suspecte si les deux "
+      "modèles proposent, avec confiance, le même autre chiffre.")
+tableau("anom", "Méthodes de détection d'anomalies (jeu d'apprentissage de 60 000 images)",
+        ["Méthode", "Critère", "Images signalées", "%"], [
+            ("Encre (univariée)", "|z| > 3,5 dans son chiffre", "191", "0,32"),
+            ("ACP, Isolation Forest, LOF", "1 % des scores les plus forts par chiffre", "606 chacune", "1,01"),
+            ("Anomalies fortes", "signalées par au moins 2 méthodes sur 3", "320", "0,53"),
+            ("Étiquettes suspectes", "KNN et perceptron contestent l'étiquette", "78", "0,13"),
+        ], [4.2, 6.6, 3, 1.6])
+texte("Les 320 anomalies fortes sont surtout des styles rares mais lisibles (4 ouverts, 7 barrés, 1 avec "
+      "empattement). Les 78 étiquettes suspectes, au contraire, montrent souvent un autre chiffre que "
+      "celui annoncé (§fig:etiq§).")
+figure("etiq", "fig6_3_etiquettes_suspectes.png", 13, "Exemples d'étiquettes probablement fausses : étiquette "
+       "d'origine → chiffre proposé par les deux modèles")
+texte("**Décision.** Nous gardons les images atypiques, car elles représentent la vraie diversité des "
+      "écritures. Nous retirons les 78 étiquettes suspectes, qui apprendraient au modèle des associations "
+      "fausses. Il reste 59 922 images d'apprentissage. Le jeu de test n'est pas modifié.")
+
+# ===========================================================================
+# 7. BOOTSTRAP
+# ===========================================================================
+titre("7. Estimation par bootstrap")
+texte("Une accuracy mesurée sur 10 000 images reste une estimation : avec d'autres images de test, on "
+      "aurait obtenu une valeur un peu différente. Le bootstrap (Efron et Tibshirani, 1993) mesure cette "
+      f"incertitude sans hypothèse sur la loi des données. On tire avec remise {v(10000, 0)} images parmi les "
+      f"{v(10000, 0)} du test, on recalcule l'accuracy, et on répète l'opération B = {v(C['bootstrap_B'], 0)} "
+      "fois. L'intervalle de confiance à 95 % est formé par les quantiles 2,5 % et 97,5 % des B valeurs "
+      "obtenues :")
+eq("IC_95=[θ̂_(2,5 %)^* ;θ̂_(97,5 %)^* ]")
+texte(f"Nous l'appliquons à l'accuracy des deux meilleurs modèles de la partie 8 (le CNN ajusté et le "
+      f"{COURT[SECOND]}), à leur écart, calculé sur les mêmes tirages, et à l'erreur du CNN pour chaque chiffre.")
+tableau("boot", f"Intervalles de confiance bootstrap à 95 % (B = {v(C['bootstrap_B'], 0)}, jeu de test)",
+        ["Paramètre", "Estimation", "IC à 95 %"], [
+            ("Accuracy du CNN ajusté (%)", v(b_cnn[0], 2), f"[{v(b_cnn[1], 2)} ; {v(b_cnn[2], 2)}]"),
+            (f"Accuracy du {COURT[SECOND]} (%)", v(b_sec[0], 2), f"[{v(b_sec[1], 2)} ; {v(b_sec[2], 2)}]"),
+            (f"Écart CNN – {COURT[SECOND]} (points)", v(b_diff[0], 2), f"[{v(b_diff[1], 2)} ; {v(b_diff[2], 2)}]"),
+        ], [7.5, 3.5, 5])
+pire = max(err_cl, key=err_cl.get)
+meilleur = min(err_cl, key=err_cl.get)
+texte(f"L'intervalle de l'écart ne contient pas 0 : le CNN est meilleur que le {COURT[SECOND]} dans "
+      f"{v(C['boot_diff_part_positive_pct'], 0)} % des tirages, et sa supériorité ne tient pas au hasard. "
+      f"Par chiffre (§fig:boot§, à droite), l'erreur du CNN va de {v(err_cl[meilleur], 2)} % (chiffre "
+      f"{meilleur}) à {v(err_cl[pire], 2)} % (chiffre {pire}), mais les intervalles se chevauchent : avec "
+      "environ 1 000 images par chiffre et si peu d'erreurs, on ne peut pas affirmer qu'un chiffre est plus "
+      "difficile qu'un autre.")
+figure("boot", "fig7_1_bootstrap.png", 16, "Distribution bootstrap de l'accuracy des deux meilleurs modèles "
+       "(gauche) et erreur du CNN par chiffre avec son IC à 95 % (droite)")
+
+# ===========================================================================
+# 8. CLASSIFICATION
+# ===========================================================================
+titre("8. Problème de classification")
+texte("À partir des pixels d'une image x, il faut prédire le chiffre y ∈ {0, …, 9}. Les modèles apprennent "
+      "sur les 59 922 images conservées et sont évalués une seule fois, à la fin, sur les 10 000 images du "
+      "test. Pour comparer et régler les modèles, nous utilisons un sous-échantillon stratifié de 12 000 "
+      "images d'apprentissage, ce qui garde des temps de calcul raisonnables. Les métriques sont "
+      "l'accuracy, adaptée car les classes sont équilibrées, et le F1-score macro, qui donne le même poids "
+      "à chaque chiffre (P_{k} et R_{k} sont la précision et le rappel du chiffre k) :")
+eq("Accuracy=1/n ∑_(i=1)^n 𝟙(ŷ_i=y_i),  F1_macro=1/10 ∑_(k=0)^9 (2 P_k R_k)/(P_k+R_k)")
+
+titre("8.1 Sélection des prédicteurs", 2)
+texte("Après le retrait des 67 pixels toujours vides, il reste 717 prédicteurs très corrélés entre "
+      "voisins. Pour les deux modèles sensibles au nombre de variables (bayésien naïf et KNN), nous les "
+      "remplaçons par les premières composantes de l'ACP : z = V_{K}^{⊤}(x − x̄), où V_{K} contient les K premiers "
+      "vecteurs propres de la matrice de covariance. Nous avons choisi K par validation croisée à 5 plis "
+      f"avec le KNN (§fig:selk§) : l'accuracy est maximale vers 35-50 composantes. Nous retenons "
+      f"K = {C['acp_k_retenu']}, qui garde 82,5 % de la variance avec quatorze fois moins de variables. Les "
+      "trois autres modèles reçoivent les 717 pixels, car ils sélectionnent eux-mêmes l'information utile.")
+figure("selk", "fig8_1_selection_acp.png", 9.5, "Accuracy du KNN en validation croisée selon le nombre de "
+       "composantes principales")
+
+titre("8.2 Les cinq modèles", 2)
+texte("Nous avons choisi cinq modèles de familles différentes (Hastie et al., 2009). On note x le vecteur "
+      "des pixels (ou z ses composantes principales) et k ∈ {0, …, 9} un chiffre.")
+texte("**1. Bayésien naïf gaussien (NB).** Il applique la formule de Bayes en supposant les variables "
+      "indépendantes à l'intérieur de chaque chiffre, chacune suivant une loi normale de moyenne μ_{kj} et "
+      "de variance σ_{kj}^{2} estimées sur l'apprentissage :")
+eq("ŷ=arg max┬k [P(y=k) ∏_(j=1)^50 1/√(2πσ_kj^2 ) e^(-(z_j-μ_kj )^2/(2σ_kj^2 ))]")
+texte("**2. Régression logistique multinomiale (RL).** Elle modélise la probabilité de chaque chiffre par "
+      "une fonction softmax d'une combinaison linéaire des pixels. Les coefficients β sont estimés en "
+      "maximisant la vraisemblance, avec une pénalité L2 (C = 0,1) qui évite des coefficients trop grands :")
+eq("P(y=k∣x)=e^(β_k0+β_k^⊤ x)/(∑_(l=0)^9 e^(β_l0+β_l^⊤ x) )")
+texte("**3. k plus proches voisins (KNN).** Pour une nouvelle image, on cherche les k = 3 images "
+      "d'apprentissage les plus proches au sens de la distance euclidienne, puis chacune vote pour son "
+      "chiffre avec un poids inversement proportionnel à sa distance (réglage repris de l'article) :")
+eq("d(z,z_i )=√(∑_(j=1)^50 (z_j-z_ij )^2 ),  ŷ=arg max┬k ∑_(i∈V_3 (z)) 𝟙(y_i=k)/d(z,z_i ) ")
+texte("**4. Forêt aléatoire (RF).** Elle construit 300 arbres de décision, chacun sur un échantillon "
+      "bootstrap des images et en tirant au hasard les pixels candidats à chaque nœud (Breiman, 2001). "
+      "Chaque nœud est coupé de façon à réduire l'impureté de Gini G, où p_{k} est la part du chiffre k dans "
+      "le nœud. La prédiction est le vote majoritaire des arbres T_{b} :")
+eq("G=1-∑_(k=0)^9 p_k^2,  ŷ=arg max┬k ∑_(b=1)^300 𝟙(T_b (x)=k)")
+texte("**5. Réseau de neurones convolutif (CNN).** Au lieu de traiter les pixels un par un, il fait "
+      "glisser de petits filtres de 3 × 3 pixels sur l'image pour détecter des motifs locaux (bords, "
+      "boucles, traits). Chaque filtre c produit une carte de caractéristiques :")
+eq("h_(i,j)^((c))=ReLU(∑_(u=1)^3 ∑_(v=1)^3 w_(u,v)^((c)) x_(i+u,j+v)+b^((c)) ),  ReLU(t)=max(0,t)")
+texte(f"Notre réseau, proche de LeNet (LeCun et al., 1998), enchaîne deux blocs de deux convolutions (32 puis "
+      "64 filtres), chacun suivi d'un max-pooling qui divise la taille de l'image par deux, puis une couche "
+      f"de 128 neurones et une sortie softmax à 10 classes, soit {v(N_PARAM, 0)} paramètres. Les poids θ "
+      "sont appris en minimisant l'entropie croisée L par descente de gradient (méthode Adam ; Kingma et Ba, "
+      "2015), où η est le taux d'apprentissage :")
+eq("L(θ)=-1/n ∑_(i=1)^n log P_θ (y_i∣x_i ),  θ←θ-η ∇_θ L(θ)")
+texte("Pendant l'apprentissage, le **dropout** éteint au hasard chaque neurone avec une probabilité p, ce "
+      "qui oblige le réseau à ne pas dépendre de quelques neurones et limite le surapprentissage "
+      "(Srivastava et al., 2014).")
+
+titre("8.3 Comparaison en validation croisée", 2)
+texte("Les cinq modèles sont comparés avec leurs réglages par défaut sur les mêmes 5 plis du "
+      "sous-échantillon : chaque modèle apprend sur 4 plis (9 600 images) et il est évalué sur le "
+      "cinquième, cinq fois de suite (§tab:cv§).")
+ordre = sorted(CV, key=lambda k: -CV[k]["acc"])
+tableau("cv", "Comparaison des cinq modèles en validation croisée à 5 plis (12 000 images)",
+        ["Modèle", "Accuracy (%)", "Écart-type (points)", "F1 macro (%)", "Apprentissage (s)"],
+        [(k, v(CV[k]["acc"], 2), v(CV[k]["sd"], 2), v(CV[k]["f1"], 2), v(CV[k]["fit_s"], 1)) for k in ordre],
+        [5.4, 2.6, 3, 2.6, 2.8])
+c_cnn = CV["Réseau convolutif (CNN)"]
+texte(f"Le CNN arrive nettement en tête ({v(c_cnn['acc'])} %), avec le plus petit écart-type entre plis. "
+      f"Le KNN et la forêt aléatoire suivent, autour de 95 %. La régression logistique "
+      f"({v(CV['Régression logistique']['acc'])} %) est limitée par ses frontières linéaires, et le bayésien "
+      f"naïf ({v(CV['Bayésien naïf gaussien']['acc'])} %) par son hypothèse d'indépendance, fausse pour des "
+      "pixels voisins. Le F1 macro suit l'accuracy : aucun chiffre n'est sacrifié. Le CNN est en revanche "
+      "le plus long à entraîner. Nous retenons le CNN et l'ajustons.")
+
+titre("8.4 Ajustement du CNN par grid search", 2)
+texte("**Paramètres ajustés.** Nous avons réglé les deux hyperparamètres qui comptent le plus pour un petit "
+      "réseau :")
+texte("le **taux d'apprentissage η**, c'est-à-dire la taille du pas de la descente de gradient. Trop petit, "
+      "le réseau apprend lentement ; trop grand, il oscille sans converger. Valeurs testées : 0,001 (valeur "
+      "par défaut d'Adam) et 0,003 ;", puce=True)
+texte("le **taux de dropout p**, qui règle la force de la régularisation. Trop faible, le réseau risque le "
+      "surapprentissage ; trop fort, il n'apprend plus assez. Valeurs testées : 0,1, 0,25 et 0,4.", puce=True)
+texte("Les autres réglages sont fixés : l'architecture décrite plus haut, des lots de 128 images, 6 époques "
+      "(passages sur les données) et un taux d'apprentissage qui décroît en cosinus d'une époque à l'autre.")
+texte("**Procédure.** La grille croise 2 × 3 = 6 combinaisons. Pour chacune, nous faisons une validation "
+      "croisée à 3 plis sur le sous-échantillon de 12 000 images : le réseau apprend sur 8 000 images et "
+      "il est évalué sur les 4 000 restantes, trois fois. Cela fait 18 entraînements, environ 35 minutes de "
+      "calcul. Nous avons pris 3 plis au lieu de 5 pour limiter ce temps. La combinaison retenue est celle "
+      "qui a la meilleure accuracy moyenne. Le jeu de test n'intervient à aucun moment (§tab:gs§).")
+lignes = [(v(r.lr, 3), v(r.dropout, 2), v(r.accuracy_pct, 2), v(r.ecart_type_pct, 2)) for r in gs.itertuples()]
+tableau("gs", "Grid search du CNN : accuracy moyenne en validation croisée à 3 plis",
+        ["Taux d'apprentissage η", "Dropout p", "Accuracy (%)", "Écart-type (points)"], lignes, [4.4, 3, 3.6, 4])
+gs_lr = gs.groupby("lr").accuracy_pct.mean()
+texte(f"**Résultat.** La meilleure combinaison est η = {v(cp['lr'], 3)} et p = {v(cp['dropout'], 2)}, avec "
+      f"{v(C['cnn_gs_acc'], 2)} %, contre {v(defaut.accuracy_pct, 2)} % pour le réglage par défaut "
+      f"(η = 0,001, p = 0,25). Le taux d'apprentissage compte le plus : passer de 0,001 à 0,003 fait gagner "
+      f"en moyenne {v(gs_lr[0.003] - gs_lr[0.001], 1)} point, car avec seulement 6 époques un pas plus grand "
+      "permet d'aller plus loin dans l'apprentissage. Le dropout joue moins : 0,1 et 0,25 donnent des scores "
+      "équivalents, alors que 0,4 régularise trop.")
+texte(f"**Modèle final.** Avec ces réglages, le CNN est entraîné sur les 59 922 images pendant 12 époques. "
+      "Nous ajoutons une **augmentation de données** : à chaque passage, les images sont légèrement tournées "
+      "(± 10°), agrandies ou réduites (± 10 %) et décalées (± 2 pixels) au hasard (Simard et al., 2003). Le "
+      "réseau apprend ainsi que ces petites variations ne changent pas le chiffre, ce qui est utile pour des "
+      f"chiffres dessinés moins bien centrés que ceux de MNIST. La perte passe de {v(pertes[0], 2)} à la "
+      f"première époque à {v(pertes[-1], 2)} à la dernière.")
+
+titre("8.5 Prédiction sur le jeu de test", 2)
+ordre_t = sorted(T, key=lambda k: -T[k]["acc"])
+tableau("test", "Résultats sur les 10 000 images de test (modèles appris sur 59 922 images)",
+        ["Modèle", "Accuracy (%)", "Erreur (%)", "F1 macro (%)"],
+        [(k, v(T[k]["acc"], 2), v(T[k]["err"], 2), v(T[k]["f1"], 2)) for k in ordre_t], [6.4, 3, 3, 3])
+texte(f"Le CNN ajusté ne se trompe que sur {C['cnn_n_erreurs']} images sur 10 000, soit {v(cnn['err'], 2)} % "
+      f"d'erreur, contre {v(sec['err'], 2)} % pour le {COURT[SECOND]}, deuxième (§tab:test§). Il divise par "
+      f"{v(2.08 / cnn['err'], 0)} l'erreur du meilleur modèle de l'article (2,08 %), alors que nous n'avons "
+      "jamais utilisé le test pour le régler. Tous les modèles font mieux qu'en validation croisée, car ils "
+      "apprennent cette fois sur cinq fois plus d'images.")
+if NET:
+    texte(f"Le retrait des 78 étiquettes suspectes n'a pas d'effet mesurable : le KNN appris sur les 60 000 "
+          f"images d'origine fait {NET['n_erreurs_sans']} erreurs sur le test, contre {NET['n_erreurs_avec']} "
+          "après nettoyage. 78 images sur 60 000 pèsent trop peu pour changer le résultat ; le nettoyage reste "
+          "une précaution qui évite d'apprendre des associations fausses.")
+conf = ", ".join(re.sub(r"\((\d+)\)", r"(\1 fois)", c) for c in C["cnn_confusions"][:3])
+texte(f"La matrice de confusion (§fig:conf§) montre des erreurs dispersées. Les plus fréquentes sont : {conf}. "
+      "Elles concernent des chiffres de forme proche, déjà repérés lors de l'exploration. Les images mal "
+      "classées (annexe 3) sont souvent difficiles à lire, même pour nous.")
+figure("conf", "fig8_4_confusion_cnn.png", 8.5, "Matrice de confusion du CNN sur le test (% de chaque chiffre réel)")
+
+titre("8.6 Test sur nos propres chiffres", 2)
+texte(f"Pour vérifier le modèle hors de MNIST, nous l'avons testé sur {EXT['n_images']} chiffres écrits avec "
+      f"{EXT['n_polices']} polices de Windows : {round(EXT['accuracy_pct'] * EXT['n_images'] / 100)} sont "
+      f"reconnus (annexe 3). Nous avons aussi mis en ligne une [application]({APP}) (annexe 4) : on y dessine "
+      f"un chiffre et le modèle le reconnaît ; {DESSIN['n_ok']} chiffres dessinés sur {DESSIN['n']} ont été "
+      "bien lus. L'application refuse aussi les dessins qui ne sont pas des chiffres.")
+
+# ===========================================================================
+# CONCLUSION
+# ===========================================================================
+titre("Conclusion")
+texte("Ce projet nous a fait parcourir toutes les étapes d'une étude de data mining. MNIST est propre sur "
+      "le plan technique, mais la détection d'anomalies a tout de même révélé 78 étiquettes probablement "
+      "fausses. L'exploration a montré que l'information est très redondante, ce qui a guidé la réduction "
+      "par ACP.")
+texte(f"Parmi les cinq modèles comparés, le réseau convolutif est le meilleur. Après un grid search sur le "
+      f"taux d'apprentissage et le dropout, il reconnaît {v(cnn['acc'], 2)} % des 10 000 images de test, avec "
+      f"un intervalle de confiance bootstrap de [{v(b_cnn[1], 2)} % ; {v(b_cnn[2], 2)} %]. Nous en retenons "
+      "trois recommandations : choisir un CNN pour ce type d'images, régler les modèles par validation croisée "
+      "en gardant le test pour la fin, et donner un intervalle de confiance avec chaque performance. Il "
+      "resterait à entraîner le modèle sur des écritures plus variées, européennes notamment.")
+
+# ===========================================================================
+# RÉFÉRENCES
+# ===========================================================================
+titre("Références bibliographiques")
+for ref in [
+    "Breiman, L. (2001). Random forests. Machine Learning, 45(1), 5-32.",
+    "Breunig, M. M., Kriegel, H.-P., Ng, R. T. & Sander, J. (2000). LOF: Identifying density-based local "
+    "outliers. Proceedings of the ACM SIGMOD International Conference on Management of Data, 93-104.",
+    "Cireşan, D., Meier, U. & Schmidhuber, J. (2012). Multi-column deep neural networks for image "
+    "classification. IEEE Conference on Computer Vision and Pattern Recognition, 3642-3649.",
+    "Deng, L. (2012). The MNIST database of handwritten digit images for machine learning research. IEEE "
+    "Signal Processing Magazine, 29(6), 141-142.",
+    "Efron, B. & Tibshirani, R. J. (1993). An introduction to the bootstrap. Chapman & Hall.",
+    "Grother, P. J. (1995). NIST Special Database 19: Handprinted forms and characters database. National "
+    "Institute of Standards and Technology.",
+    "Hastie, T., Tibshirani, R. & Friedman, J. (2009). The elements of statistical learning (2e éd.). "
+    "Springer.",
+    "Kingma, D. P. & Ba, J. (2015). Adam: A method for stochastic optimization. International Conference on "
+    "Learning Representations.",
+    "LeCun, Y., Bottou, L., Bengio, Y. & Haffner, P. (1998). Gradient-based learning applied to document "
+    "recognition. Proceedings of the IEEE, 86(11), 2278-2324.",
+    "Liu, F. T., Ting, K. M. & Zhou, Z.-H. (2008). Isolation forest. IEEE International Conference on Data "
+    "Mining, 413-422.",
+    "Natural Earth (2024). Free vector and raster map data. https://www.naturalearthdata.com",
+    "Northcutt, C. G., Athalye, A. & Mueller, J. (2021). Pervasive label errors in test sets destabilize "
+    "machine learning benchmarks. NeurIPS Datasets and Benchmarks Track.",
+    "Rana, M. S., Kabir, M. H. & Sobur, A. (2023). Comparison of the error rates of MNIST datasets using "
+    "different type of machine learning model. North American Academic Research, 6(5), 173-181. "
+    "https://doi.org/10.5281/zenodo.8010602",
+    "Simard, P. Y., Steinkraus, D. & Platt, J. C. (2003). Best practices for convolutional neural networks "
+    "applied to visual document analysis. International Conference on Document Analysis and Recognition, "
+    "958-963.",
+    "Srivastava, N., Hinton, G., Krizhevsky, A., Sutskever, I. & Salakhutdinov, R. (2014). Dropout: A simple "
+    "way to prevent neural networks from overfitting. Journal of Machine Learning Research, 15, 1929-1958.",
+]:
+    p = texte(ref)
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p.paragraph_format.space_after = Pt(3)
+    p.paragraph_format.left_indent = Pt(14)
+    p.paragraph_format.first_line_indent = Pt(-14)
+
+# ===========================================================================
+# ANNEXES
+# ===========================================================================
+titre("Annexes", saut=True)
+titre("Annexe 1 – Diagramme de Gantt", 2)
+figure("gantt", "figA1_gantt.png", 16, "Diagramme de Gantt de la SAÉ (semaines du 28 septembre au 11 décembre 2026)")
+
+titre("Annexe 2 – Code", 2)
+texte(f"Tout le code est sur [GitHub]({GH}). Chaque lien ouvre le fichier complet.")
+for chemin, role in [
+        ("notebooks/SAE503_MNIST_exploration.ipynb", "parties 3 à 5 : données, qualité, exploration"),
+        ("notebooks/SAE503_MNIST_anomalies.ipynb", "partie 6 : détection d'anomalies"),
+        ("scripts/modelisation.py", "parties 7 et 8 : bootstrap, ACP, cinq modèles, grid search, test"),
+        ("scripts/cnn.py", "architecture et entraînement du CNN (PyTorch)"),
+        ("scripts/test_chiffres_externes.py", "test sur les chiffres écrits avec des polices"),
+        ("app/app.py", "application Streamlit"),
+]:
+    texte(f"[{chemin}]({gh(chemin)}) : {role}", puce=True)
+texte("Extrait 1 : grid search du CNN en validation croisée à 3 plis (partie 8.4).")
+code([
+    "for lr in [1e-3, 3e-3]:",
+    "    for dropout in [0.1, 0.25, 0.4]:",
+    "        scores = []",
+    "        for a, v in StratifiedKFold(3, shuffle=True, random_state=503).split(Xs, ys):",
+    "            m = cnn.entrainer(Xs_img[a], ys[a], epoques=6, lr=lr, dropout=dropout)",
+    "            scores.append(accuracy_score(ys[v], cnn.probabilites(m, Xs_img[v]).argmax(1)))",
+    "        resultats.append({\"lr\": lr, \"dropout\": dropout, \"accuracy\": np.mean(scores)})",
+])
+texte("Extrait 2 : intervalle de confiance bootstrap de l'écart d'accuracy entre deux modèles (partie 7).")
+code([
+    "tirages = rng.integers(0, n, size=(B, n))        # B échantillons de n images, avec remise",
+    "boot_cnn = 100 * ok_cnn[tirages].mean(1)          # ok_cnn[i] = 1 si l'image i est bien classée",
+    "boot_2 = 100 * ok_2[tirages].mean(1)",
+    "ic = np.percentile(boot_cnn - boot_2, [2.5, 97.5])",
+])
+
+titre("Annexe 3 – Figures complémentaires", 2)
+figure("ech", "fig3_1_echantillon.png", 10, "Échantillon aléatoire de 12 images par chiffre (apprentissage)")
+figure("comp", "fig8_2_comparaison_modeles.png", 15.5, "Accuracy en validation croisée à 5 plis (gauche) et "
+       "temps d'apprentissage (droite) des cinq modèles")
+figure("err", "fig8_5_erreurs_cnn.png", 15.5, "Images du test mal classées par le CNN avec la plus forte "
+       "confiance (chiffre réel → chiffre prédit)")
+figure("ext", "fig8_6_chiffres_externes.png", 11, "Chiffres écrits avec 12 polices de Windows : chiffre prédit "
+       "au-dessus de chaque image (vert : correct, rouge : erreur)")
+
+titre("Annexe 4 – Application en ligne", 2)
+texte(f"L'application est accessible à l'adresse [mnist-reconnaissance-chiffres.streamlit.app]({APP}). On peut "
+      "y dessiner un chiffre, tirer une image du test ou importer la photo d'un chiffre écrit sur papier. Le "
+      "modèle affiche le chiffre reconnu et les probabilités des dix classes (§fig:app1§). Comme un "
+      "classifieur répond toujours un chiffre, l'application filtre d'abord les dessins : elle refuse un "
+      "tracé qui couvre plus de 45 % du cadre, puis un second réseau, entraîné à distinguer les chiffres de "
+      f"dessins quelconques, écarte le reste ({v(DET['non_chiffres_rejetes_pct'], 1)} % des dessins "
+      f"quelconques refusés, {v(DET['chiffres_test_acceptes_pct'], 1)} % des chiffres du test acceptés ; "
+      "§fig:app2§).")
+figure("app1", "figA4_application_chiffre.png", 13.5, "Application en ligne : un 3 dessiné à la souris est reconnu")
+figure("app2", "figA4_application_refus.png", 13.5, "Application en ligne : un cadre entièrement rempli est refusé")
+texte("Pour les photos, le fond gris du papier était d'abord pris pour de l'encre. Nous avons ajouté une "
+      "préparation propre aux photos (soustraction du fond, seuil d'Otsu, épaississement du trait) : un 7 "
+      f"barré photographié au téléphone est alors reconnu à {v(PHOTO['nouveau']['confiance_pct'], 0)} % "
+      "(§fig:photo§).")
+figure("photo", "figA4_photo.png", 14, "Photo d'un 7 barré : image vue par le modèle avant et après la "
+       "correction de la préparation des photos")
+
+# ---------------------------------------------------------------------------
+# Renvois (§fig:…§, §tab:…§) et numéros des légendes
+# ---------------------------------------------------------------------------
+def renvoi(m):
+    genre, cle = m.group(1), m.group(2)
+    n = REF[f"{genre}:{cle}"]
+    return f"figure {n}" if genre == "fig" else f"tableau {n}"
+
+
+for t in doc.element.body.iter(W + "t"):
+    if t.text and "§" in t.text:
+        t.text = re.sub(r"§(fig|tab):(\w+)§", renvoi, t.text)
+for genre in ("Figure", "Tableau"):
+    n = 0
+    for q in doc.paragraphs:
+        for f in q._p.iter(W + "fldSimple"):
+            if f"SEQ {genre}" in f.get(W + "instr"):
+                n += 1
+                for t in f.iter(W + "t"):
+                    t.text = str(n)
+
 times_partout(doc)
 sortie = P / "rapport" / "AMAVIGAN_COULIBALY_rapport_SAE503.docx"
 doc.save(sortie)
 print(sortie)
+print({k: n for k, n in REF.items()})

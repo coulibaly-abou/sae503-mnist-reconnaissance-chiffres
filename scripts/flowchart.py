@@ -79,7 +79,7 @@ fleche([(0.85, yL[7] - 0.5), (0.85, yL[8]), (XL - W/2, yL[8])])
 # ---------------------------------------------------------------- colonne droite
 yR = [14.3, 12.95, 11.6, 10.25, 8.9, 7.3, 5.7, 4.15, 2.6]
 boite(XR, yR[0], "8.i Sélection des prédicteurs", "ACP · variance · importance des variables", "modele")
-boite(XR, yR[1], "8.ii Construire ≥ 5 modèles", "algorithmes différents (KNN, SVM, RF, MLP…)", "modele")
+boite(XR, yR[1], "8.ii Construire ≥ 5 modèles", "5 algorithmes : NB, RL, KNN, RF, CNN", "modele")
 boite(XR, yR[2], "8.iii Comparer les modèles", "métriques (accuracy, F1…) en validation croisée", "modele")
 boite(XR, yR[3], "8.iv Choisir le meilleur modèle", "compromis performance / coût de calcul", "modele")
 boite(XR, yR[4], "8.v Ajuster les hyperparamètres", "grid search + validation croisée", "modele")
