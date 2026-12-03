@@ -126,7 +126,8 @@ remplacer_paragraphe(trouver("À compléter – résumé d'environ"), (
     "L'exploration révèle une information très redondante : 87 composantes principales suffisent pour garder "
     "90 % de la variance des 784 pixels. La détection d'anomalies a repéré 320 images atypiques, que nous "
     "avons gardées, et 78 étiquettes probablement fausses, que nous avons retirées de l'apprentissage. "
-    "Nous avons ensuite comparé cinq modèles de familles différentes en validation croisée à 5 plis : "
+    "Nous avons ensuite comparé cinq modèles de familles différentes en validation croisée stratifiée à "
+    "5 plis : "
     "bayésien naïf, régression logistique, k plus proches voisins (KNN), forêt aléatoire et réseau de "
     f"neurones convolutif (CNN). Le CNN arrive en tête ({v(CV['Réseau convolutif (CNN)']['acc'])} % de bonnes "
     "réponses). Nous l'avons ajusté par grid search, en croisant le taux d'apprentissage et le taux de "
@@ -463,9 +464,15 @@ texte("Une accuracy mesurée sur 10 000 images reste une estimation : avec d'aut
       "aurait obtenu une valeur un peu différente. Le bootstrap (Efron et Tibshirani, 1993) mesure cette "
       f"incertitude sans hypothèse sur la loi des données. On tire avec remise {v(10000, 0)} images parmi les "
       f"{v(10000, 0)} du test, on recalcule l'accuracy, et on répète l'opération B = {v(C['bootstrap_B'], 0)} "
-      "fois. L'intervalle de confiance à 95 % est formé par les quantiles 2,5 % et 97,5 % des B valeurs "
-      "obtenues :")
+      "fois. Si 𝟙_{i} vaut 1 quand l'image i est bien classée et 0 sinon, et si I_{b} est le b-ième "
+      "tirage, l'accuracy du tirage b est :")
+eq("θ̂_b^*=1/n ∑_(i∈I_b) 𝟙_i,  b=1,…,B")
+texte("L'intervalle de confiance à 95 % est formé par les quantiles 2,5 % et 97,5 % de ces B valeurs "
+      "(méthode des percentiles) :")
 eq("IC_95=[θ̂_(2,5 %)^* ;θ̂_(97,5 %)^* ]")
+texte("**Hypothèse.** La méthode suppose seulement que les images de test sont indépendantes et tirées de "
+      "la même loi. C'est raisonnable ici : chaque image est un chiffre différent, écrit par des personnes "
+      "qui ne sont pas dans l'apprentissage.")
 texte(f"Nous l'appliquons à l'accuracy des deux meilleurs modèles de la partie 8 (le CNN ajusté et le "
       f"{COURT[SECOND]}), à leur écart, calculé sur les mêmes tirages, et à l'erreur du CNN pour chaque chiffre.")
 tableau("boot", f"Intervalles de confiance bootstrap à 95 % (B = {v(C['bootstrap_B'], 0)}, jeu de test)",
@@ -491,18 +498,36 @@ figure("boot", "fig7_1_bootstrap.png", 16, "Distribution bootstrap de l'accuracy
 titre("8. Problème de classification")
 texte("À partir des pixels d'une image x, il faut prédire le chiffre y ∈ {0, …, 9}. Les modèles apprennent "
       "sur les 59 922 images conservées et sont évalués une seule fois, à la fin, sur les 10 000 images du "
-      "test. Pour comparer et régler les modèles, nous utilisons un sous-échantillon stratifié de 12 000 "
-      "images d'apprentissage, ce qui garde des temps de calcul raisonnables. Les métriques sont "
-      "l'accuracy, adaptée car les classes sont équilibrées, et le F1-score macro, qui donne le même poids "
-      "à chaque chiffre (P_{k} et R_{k} sont la précision et le rappel du chiffre k) :")
+      "test. Pour comparer et régler les modèles, nous utilisons un sous-échantillon de 12 000 images "
+      "d'apprentissage, soit exactement 1 200 images par chiffre, ce qui garde des temps de calcul "
+      "raisonnables.")
+texte("**Métriques.** Pour un chiffre k, la précision P_{k} est la part des images prédites k qui sont "
+      "vraiment des k, et le rappel R_{k} la part des vrais k que le modèle retrouve. Avec VP_{k} les vrais "
+      "positifs, FP_{k} les faux positifs et FN_{k} les faux négatifs du chiffre k :")
+eq("P_k=〖VP〗_k/(〖VP〗_k+〖FP〗_k ),  R_k=〖VP〗_k/(〖VP〗_k+〖FN〗_k )")
+texte("Nous suivons l'accuracy, adaptée car les classes sont équilibrées, et le F1-score macro, qui donne "
+      "le même poids à chacun des dix chiffres :")
 eq("Accuracy=1/n ∑_(i=1)^n 𝟙(ŷ_i=y_i),  F1_macro=1/10 ∑_(k=0)^9 (2 P_k R_k)/(P_k+R_k)")
+texte("**Validation croisée stratifiée.** On découpe le sous-échantillon en K plis F_{1}, …, F_{K} de même "
+      "taille. Le modèle apprend sur K − 1 plis et il est évalué sur le pli restant, et l'on recommence K "
+      "fois pour que chaque pli serve une fois d'évaluation. Le score retenu est la moyenne des K scores, "
+      "accompagnée de leur écart-type :")
+eq("Acc_CV=1/K ∑_(j=1)^K Acc(F_j ),  s_CV=√(1/K ∑_(j=1)^K (Acc(F_j )-Acc_CV )^2 )")
+texte("Le découpage est **stratifié** : chaque pli garde la même proportion de chaque chiffre que le "
+      "sous-échantillon, soit 10 %. Aucun pli ne se retrouve ainsi avec trop peu de 5 ou trop de 1, ce qui "
+      "rend les scores des plis comparables entre eux. Nous utilisons K = 5 pour comparer les modèles et "
+      "K = 3 pour l'ajustement du CNN, plus coûteux. Tous les modèles voient exactement les mêmes plis "
+      "(graine aléatoire fixée à 503).")
 
 titre("8.1 Sélection des prédicteurs", 2)
 texte("Après le retrait des 67 pixels toujours vides, il reste 717 prédicteurs très corrélés entre "
       "voisins. Pour les deux modèles sensibles au nombre de variables (bayésien naïf et KNN), nous les "
-      "remplaçons par les premières composantes de l'ACP : z = V_{K}^{⊤}(x − x̄), où V_{K} contient les K premiers "
-      "vecteurs propres de la matrice de covariance. Nous avons choisi K par validation croisée à 5 plis "
-      f"avec le KNN (§fig:selk§) : l'accuracy est maximale vers 35-50 composantes. Nous retenons "
+      "remplaçons par les premières composantes de l'ACP. On diagonalise la matrice de covariance des "
+      "pixels, puis on projette chaque image sur les K premiers vecteurs propres, rangés dans V_{K} :")
+eq("Σ=1/n ∑_(i=1)^n (x_i-x̄)(x_i-x̄)^⊤,  z=V_K^⊤ (x-x̄),  τ_K=(∑_(j=1)^K λ_j)/(∑_(j=1)^717 λ_j )")
+texte("Les λ_{j} sont les valeurs propres de Σ, rangées de la plus grande à la plus petite, et τ_{K} est la "
+      "part de variance gardée par les K premières composantes. Nous avons choisi K par validation croisée "
+      f"stratifiée à 5 plis avec le KNN (§fig:selk§) : l'accuracy est maximale vers 35-50 composantes. Nous retenons "
       f"K = {C['acp_k_retenu']}, qui garde 82,5 % de la variance avec quatorze fois moins de variables. Les "
       "trois autres modèles reçoivent les 717 pixels, car ils sélectionnent eux-mêmes l'information utile.")
 figure("selk", "fig8_1_selection_acp.png", 9.5, "Accuracy du KNN en validation croisée selon le nombre de "
@@ -515,19 +540,36 @@ texte("**1. Bayésien naïf gaussien (NB).** Il applique la formule de Bayes en 
       "indépendantes à l'intérieur de chaque chiffre, chacune suivant une loi normale de moyenne μ_{kj} et "
       "de variance σ_{kj}^{2} estimées sur l'apprentissage :")
 eq("ŷ=arg max┬k [P(y=k) ∏_(j=1)^50 1/√(2πσ_kj^2 ) e^(-(z_j-μ_kj )^2/(2σ_kj^2 ))]")
+texte("*Hypothèses :* les 50 composantes sont indépendantes sachant le chiffre, et chacune suit une loi "
+      "normale dans chaque chiffre. L'ACP aide un peu, car ses composantes sont non corrélées sur "
+      "l'ensemble des images, mais elles ne le sont pas à l'intérieur de chaque chiffre : l'hypothèse reste "
+      "fausse, et c'est la principale limite de ce modèle.")
 texte("**2. Régression logistique multinomiale (RL).** Elle modélise la probabilité de chaque chiffre par "
       "une fonction softmax d'une combinaison linéaire des pixels. Les coefficients β sont estimés en "
       "maximisant la vraisemblance, avec une pénalité L2 (C = 0,1) qui évite des coefficients trop grands :")
 eq("P(y=k∣x)=e^(β_k0+β_k^⊤ x)/(∑_(l=0)^9 e^(β_l0+β_l^⊤ x) )")
+eq("β̂=arg max┬β [∑_(i=1)^n log P(y_i∣x_i )-1/(2C) ∑_(k=0)^9 ‖β_k ‖^2 ]")
+texte("*Hypothèses :* les images sont indépendantes, et le logarithme du rapport des probabilités de deux "
+      "chiffres est une fonction linéaire des pixels. Les frontières entre chiffres sont donc des "
+      "hyperplans, ce qui est trop rigide pour des formes aussi variées.")
 texte("**3. k plus proches voisins (KNN).** Pour une nouvelle image, on cherche les k = 3 images "
       "d'apprentissage les plus proches au sens de la distance euclidienne, puis chacune vote pour son "
       "chiffre avec un poids inversement proportionnel à sa distance (réglage repris de l'article) :")
 eq("d(z,z_i )=√(∑_(j=1)^50 (z_j-z_ij )^2 ),  ŷ=arg max┬k ∑_(i∈V_3 (z)) 𝟙(y_i=k)/d(z,z_i ) ")
+texte("*Hypothèses :* aucune loi n'est supposée (méthode non paramétrique). On admet seulement que deux "
+      "images proches au sens de la distance euclidienne représentent le même chiffre, et que toutes les "
+      "composantes comptent autant dans cette distance.")
 texte("**4. Forêt aléatoire (RF).** Elle construit 300 arbres de décision, chacun sur un échantillon "
       "bootstrap des images et en tirant au hasard les pixels candidats à chaque nœud (Breiman, 2001). "
       "Chaque nœud est coupé de façon à réduire l'impureté de Gini G, où p_{k} est la part du chiffre k dans "
       "le nœud. La prédiction est le vote majoritaire des arbres T_{b} :")
 eq("G=1-∑_(k=0)^9 p_k^2,  ŷ=arg max┬k ∑_(b=1)^300 𝟙(T_b (x)=k)")
+texte("À chaque nœud, l'algorithme garde le pixel j et le seuil s qui font le plus baisser l'impureté, en "
+      "pondérant les deux nœuds fils G_{g} et G_{d} par leurs effectifs n_{g} et n_{d}. Le nombre de pixels "
+      "tirés à chaque nœud vaut √717 ≈ 26 :")
+eq("ΔG=G-(n_g/n G_g+n_d/n G_d )")
+texte("*Hypothèses :* aucune loi n'est supposée. La méthode repose sur le fait que des arbres assez "
+      "différents les uns des autres font des erreurs peu corrélées, que le vote moyenne.")
 texte("**5. Réseau de neurones convolutif (CNN).** Au lieu de traiter les pixels un par un, il fait "
       "glisser de petits filtres de 3 × 3 pixels sur l'image pour détecter des motifs locaux (bords, "
       "boucles, traits). Chaque filtre c produit une carte de caractéristiques :")
@@ -540,12 +582,18 @@ texte(f"Notre réseau, proche de LeNet (LeCun et al., 1998), enchaîne deux bloc
 eq("L(θ)=-1/n ∑_(i=1)^n log P_θ (y_i∣x_i ),  θ←θ-η ∇_θ L(θ)")
 texte("Pendant l'apprentissage, le **dropout** éteint au hasard chaque neurone avec une probabilité p, ce "
       "qui oblige le réseau à ne pas dépendre de quelques neurones et limite le surapprentissage "
-      "(Srivastava et al., 2014).")
+      "(Srivastava et al., 2014). Le max-pooling garde la plus forte réponse de chaque carré de 2 × 2 "
+      "pixels, et la sortie softmax transforme les scores s_{k} de la dernière couche en probabilités :")
+eq("m_(i,j)=max┬(u,v∈{0,1}) h_(2i+u,2j+v),  P_θ (y=k∣x)=e^(s_k )/(∑_(l=0)^9 e^(s_l ) )")
+texte("*Hypothèses :* aucune loi n'est supposée sur les pixels. L'architecture suppose que l'information "
+      "est locale (un trait se lit sur quelques pixels voisins) et qu'un même motif a le même sens partout "
+      "dans l'image, d'où des filtres partagés sur toute l'image. Ces deux hypothèses sont vraies pour des "
+      "chiffres manuscrits.")
 
 titre("8.3 Comparaison en validation croisée", 2)
-texte("Les cinq modèles sont comparés avec leurs réglages par défaut sur les mêmes 5 plis du "
-      "sous-échantillon : chaque modèle apprend sur 4 plis (9 600 images) et il est évalué sur le "
-      "cinquième, cinq fois de suite (§tab:cv§).")
+texte("Les cinq modèles sont comparés avec les réglages décrits plus haut sur les mêmes 5 plis stratifiés "
+      "du sous-échantillon : chaque modèle apprend sur 4 plis (9 600 images, 960 par chiffre) et il est "
+      "évalué sur le cinquième (2 400 images), cinq fois de suite (§tab:cv§).")
 ordre = sorted(CV, key=lambda k: -CV[k]["acc"])
 tableau("cv", "Comparaison des cinq modèles en validation croisée à 5 plis (12 000 images)",
         ["Modèle", "Accuracy (%)", "Écart-type (points)", "F1 macro (%)", "Apprentissage (s)"],
@@ -570,7 +618,7 @@ texte("le **taux de dropout p**, qui règle la force de la régularisation. Trop
 texte("Les autres réglages sont fixés : l'architecture décrite plus haut, des lots de 128 images, 6 époques "
       "(passages sur les données) et un taux d'apprentissage qui décroît en cosinus d'une époque à l'autre.")
 texte("**Procédure.** La grille croise 2 × 3 = 6 combinaisons. Pour chacune, nous faisons une validation "
-      "croisée à 3 plis sur le sous-échantillon de 12 000 images : le réseau apprend sur 8 000 images et "
+      "croisée stratifiée à 3 plis sur le sous-échantillon de 12 000 images : le réseau apprend sur 8 000 images et "
       "il est évalué sur les 4 000 restantes, trois fois. Cela fait 18 entraînements, environ 35 minutes de "
       "calcul. Nous avons pris 3 plis au lieu de 5 pour limiter ce temps. La combinaison retenue est celle "
       "qui a la meilleure accuracy moyenne. Le jeu de test n'intervient à aucun moment (§tab:gs§).")
