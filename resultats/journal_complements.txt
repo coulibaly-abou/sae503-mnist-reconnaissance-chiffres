@@ -1,0 +1,22 @@
+﻿[  0.0 min] apprentissage 59922 images, sous-échantillon 12000, test 10000
+[  0.0 min] grid search : Bayésien naïf gaussien
+[  0.6 min]      K = 87, var_smoothing = 0.001 : 87.17 %
+[  0.6 min] grid search : Régression logistique
+[  1.1 min]      variables = 717 pixels, C = 0.1 : 90.98 %
+[  1.1 min] grid search : KNN
+[  1.9 min]      K = 35, n_neighbors = 5, weights = distance : 95.96 %
+[  1.9 min] grid search : Forêt aléatoire
+[  3.8 min]      variables = 717 pixels, max_features = sqrt, n_estimators = 300 : 95.21 %
+[  3.8 min] apprentissage complet : Bayésien naïf gaussien
+[  3.8 min] apprentissage complet : Régression logistique
+[  4.2 min] apprentissage complet : KNN
+[  4.4 min] apprentissage complet : Forêt aléatoire
+[  7.3 min] 
+                   modele  acc_app  acc_test  f1_test  auc_test  ecart_app_test
+0  Bayésien naïf gaussien   87.444     88.23   88.156     0.989          -0.786
+1   Régression logistique   93.361     92.57   92.459     0.994           0.791
+2                     KNN  100.000     97.55   97.535     0.996           2.450
+3         Forêt aléatoire  100.000     97.18   97.162     0.999           2.820
+4                     CNN   99.691     99.65   99.647     1.000           0.041
+[  7.3 min] bootstrap
+[  7.8 min] terminé

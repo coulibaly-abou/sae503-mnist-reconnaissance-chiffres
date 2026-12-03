@@ -1,0 +1,181 @@
+{
+ "gridsearch": {
+  "Bayésien naïf gaussien": {
+   "n_combinaisons": 12,
+   "meilleurs": "K = 87, var_smoothing = 0.001",
+   "acc": 87.17,
+   "sd": 0.61,
+   "f1": 87.22,
+   "acc_app": 87.55,
+   "acc_pire": 78.77
+  },
+  "Régression logistique": {
+   "n_combinaisons": 9,
+   "meilleurs": "variables = 717 pixels, C = 0.1",
+   "acc": 90.98,
+   "sd": 0.42,
+   "f1": 90.95,
+   "acc_app": 93.93,
+   "acc_pire": 88.91
+  },
+  "KNN": {
+   "n_combinaisons": 32,
+   "meilleurs": "K = 35, n_neighbors = 5, weights = distance",
+   "acc": 95.96,
+   "sd": 0.54,
+   "f1": 95.96,
+   "acc_app": 100.0,
+   "acc_pire": 94.78
+  },
+  "Forêt aléatoire": {
+   "n_combinaisons": 8,
+   "meilleurs": "variables = 717 pixels, max_features = sqrt, n_estimators = 300",
+   "acc": 95.21,
+   "sd": 0.32,
+   "f1": 95.2,
+   "acc_app": 100.0,
+   "acc_pire": 92.8
+  },
+  "CNN": {
+   "n_combinaisons": 6,
+   "meilleurs": "η = 0.003, dropout = 0.25",
+   "acc": 98.12,
+   "sd": 0.15
+  }
+ },
+ "bootstrap_B": 5000,
+ "second_modele": "KNN",
+ "bootstrap_acc": {
+  "Bayésien naïf gaussien": [
+   88.23,
+   87.6,
+   88.86
+  ],
+  "Régression logistique": [
+   92.57,
+   92.06,
+   93.09
+  ],
+  "KNN": [
+   97.55,
+   97.24,
+   97.85
+  ],
+  "Forêt aléatoire": [
+   97.18,
+   96.85,
+   97.5
+  ],
+  "CNN": [
+   99.65,
+   99.53,
+   99.76
+  ]
+ },
+ "bootstrap_diff": [
+  2.1,
+  1.81,
+  2.41
+ ],
+ "boot_diff_part_positive_pct": 100.0,
+ "bootstrap_auc_cnn": [
+  0.99999,
+  0.99999,
+  1.0
+ ],
+ "cnn_erreur_par_classe": {
+  "0": [
+   0.1,
+   0.0,
+   0.31
+  ],
+  "1": [
+   0.26,
+   0.0,
+   0.62
+  ],
+  "2": [
+   0.29,
+   0.0,
+   0.68
+  ],
+  "3": [
+   0.2,
+   0.0,
+   0.5
+  ],
+  "4": [
+   0.51,
+   0.1,
+   1.02
+  ],
+  "5": [
+   0.56,
+   0.11,
+   1.12
+  ],
+  "6": [
+   0.63,
+   0.21,
+   1.15
+  ],
+  "7": [
+   0.29,
+   0.0,
+   0.68
+  ],
+  "8": [
+   0.31,
+   0.0,
+   0.72
+  ],
+  "9": [
+   0.4,
+   0.1,
+   0.79
+  ]
+ },
+ "bilan": {
+  "Bayésien naïf gaussien": {
+   "acc_app": 87.44,
+   "acc_test": 88.23,
+   "err_test": 11.77,
+   "f1": 88.16,
+   "auc": 0.9889,
+   "ecart": -0.79
+  },
+  "Régression logistique": {
+   "acc_app": 93.36,
+   "acc_test": 92.57,
+   "err_test": 7.43,
+   "f1": 92.46,
+   "auc": 0.9941,
+   "ecart": 0.79
+  },
+  "KNN": {
+   "acc_app": 100.0,
+   "acc_test": 97.55,
+   "err_test": 2.45,
+   "f1": 97.53,
+   "auc": 0.996,
+   "ecart": 2.45
+  },
+  "Forêt aléatoire": {
+   "acc_app": 100.0,
+   "acc_test": 97.18,
+   "err_test": 2.82,
+   "f1": 97.16,
+   "auc": 0.9993,
+   "ecart": 2.82
+  },
+  "CNN": {
+   "acc_app": 99.69,
+   "acc_test": 99.65,
+   "err_test": 0.35,
+   "f1": 99.65,
+   "auc": 1.0,
+   "ecart": 0.04
+  }
+ },
+ "duree_min": 7.8
+}

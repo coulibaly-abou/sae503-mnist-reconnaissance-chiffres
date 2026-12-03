@@ -64,6 +64,7 @@ Déploiement sur Streamlit Community Cloud : choisir ce dépôt, la branche `mai
 | `notebooks/SAE503_MNIST_exploration.ipynb` | Parties 3 à 5 : présentation, qualité, exploration |
 | `notebooks/SAE503_MNIST_anomalies.ipynb` | Partie 6 : détection d'anomalies et étiquettes suspectes |
 | `scripts/modelisation.py` | Parties 7 et 8 : bootstrap, sélection ACP, 5 modèles, grid search du CNN, test |
+| `scripts/complements_p8.py` | Parties 7 et 8 : pipelines + grid search des 4 modèles classiques, apprentissage / test, ROC et AUC, bootstrap des 5 modèles |
 | `scripts/cnn.py`, `scripts/pretraitement.py` | Réseau convolutif (PyTorch) et mise au format MNIST d'un dessin |
 | `scripts/test_chiffres_externes.py` | Test du modèle sur des chiffres écrits avec des polices Windows |
 | `scripts/detecteur_non_chiffre.py` | Détecteur « chiffre / pas un chiffre » utilisé comme filtre par l'application |
@@ -82,6 +83,7 @@ python -m venv .venv
 .venv/Scripts/jupyter lab notebooks/SAE503_MNIST_exploration.ipynb   # parties 3-5, "Run all"
 .venv/Scripts/jupyter lab notebooks/SAE503_MNIST_anomalies.ipynb     # partie 6
 .venv/Scripts/python scripts/modelisation.py                          # parties 7-8 (~1 h sur 12 cœurs)
+.venv/Scripts/python scripts/complements_p8.py                        # compléments 7-8 (~10 min)
 .venv/Scripts/python scripts/test_chiffres_externes.py
 ```
 

@@ -54,16 +54,19 @@ def v(x, d=1):
 # Chiffres de la partie 8 (lus dans les résultats de scripts/modelisation.py)
 # ---------------------------------------------------------------------------
 COURT = {"Bayésien naïf gaussien": "bayésien naïf", "Régression logistique": "régression logistique",
-         "Forêt aléatoire": "forêt aléatoire", "KNN (k = 3)": "KNN", "Réseau convolutif (CNN)": "CNN",
-         "Réseau convolutif ajusté": "CNN ajusté"}
+         "Forêt aléatoire": "forêt aléatoire", "KNN (k = 3)": "KNN", "KNN": "KNN",
+         "Réseau convolutif (CNN)": "CNN", "Réseau convolutif ajusté": "CNN ajusté", "CNN": "CNN"}
 CV, T = C["comparaison_vc"], C["test"]
 cnn = T["Réseau convolutif ajusté"]
-SECOND = C["second_modele"]
-sec = T[SECOND]
-B = C["bootstrap"]
-b_cnn, b_sec = B["Accuracy Réseau convolutif ajusté"], B[f"Accuracy {SECOND}"]
-b_diff = B["Écart d'accuracy CNN - second modèle (points)"]
-err_cl = {int(k): x for k, x in C["cnn_erreur_par_classe"].items()}
+# Compléments (scripts/complements_p8.py) : grid search des 5 modèles, bilan apprentissage/test, AUC, bootstrap
+D = lire("chiffres_cles_complements.json")
+GS5, BIL = D["gridsearch"], D["bilan"]
+ORDRE5 = ["Bayésien naïf gaussien", "Régression logistique", "KNN", "Forêt aléatoire", "CNN"]
+SECOND = D["second_modele"]
+sec = {"err": BIL[SECOND]["err_test"], "acc": BIL[SECOND]["acc_test"]}
+b_cnn, b_sec, b_diff = D["bootstrap_acc"]["CNN"], D["bootstrap_acc"][SECOND], D["bootstrap_diff"]
+err_cl = {int(k): x[0] for k, x in D["cnn_erreur_par_classe"].items()}
+AUC_CNN = D["bootstrap_auc_cnn"]
 gs = pd.read_csv(RES / "t8_4_gridsearch_cnn.csv")
 cp = C["cnn_meilleurs_params"]
 defaut = gs[(gs.lr == 0.001) & (gs.dropout == 0.25)].iloc[0]
@@ -129,14 +132,14 @@ remplacer_paragraphe(trouver("À compléter – résumé d'environ"), (
     "Nous avons ensuite comparé cinq modèles de familles différentes en validation croisée stratifiée à "
     "5 plis : "
     "bayésien naïf, régression logistique, k plus proches voisins (KNN), forêt aléatoire et réseau de "
-    f"neurones convolutif (CNN). Le CNN arrive en tête ({v(CV['Réseau convolutif (CNN)']['acc'])} % de bonnes "
-    "réponses). Nous l'avons ajusté par grid search, en croisant le taux d'apprentissage et le taux de "
-    "dropout, puis entraîné sur toutes les images avec de légères déformations. Sur les 10 000 images de "
-    f"test, jamais utilisées avant, il ne se trompe que sur {v(cnn['err'], 2)} % des images, contre "
-    f"{v(sec['err'], 2)} % pour le {COURT[SECOND]}. Le bootstrap donne pour cette erreur un intervalle de "
-    f"confiance à 95 % de [{v(100 - b_cnn[2], 2)} % ; {v(100 - b_cnn[1], 2)} %] et confirme que l'avantage du "
-    "CNN n'est pas dû au hasard. Une application web permet enfin de dessiner un chiffre et de le faire "
-    "reconnaître par le modèle."))
+    "neurones convolutif (CNN). Chaque modèle est écrit sous forme de pipeline et ses hyperparamètres, y "
+    "compris le nombre de composantes principales, sont réglés par grid search. Le CNN arrive en tête. "
+    f"Sur les 10 000 images de test, jamais utilisées avant, il ne se trompe que sur {v(cnn['err'], 2)} % "
+    f"des images, contre {v(sec['err'], 2)} % pour le {COURT[SECOND]}, et son AUC est quasi égale à 1. Il "
+    "est aussi le seul modèle à avoir presque la même accuracy en apprentissage et en test. Le bootstrap "
+    f"donne pour son erreur un intervalle de confiance à 95 % de [{v(100 - b_cnn[2], 2)} % ; "
+    f"{v(100 - b_cnn[1], 2)} %] et confirme que l'avantage du CNN n'est pas dû au hasard. Une application "
+    "web permet enfin de dessiner un chiffre et de le faire reconnaître par le modèle."))
 p_res = trouver("Ce projet applique un processus complet")
 for r in p_res.runs:                       # le gabarit surlignait et mettait en italique ce paragraphe
     r.italic = False
@@ -153,12 +156,14 @@ supprimer(p)
 # Acronymes (on réécrit le tableau)
 ACRONYMES = [
     ("ACP", "Analyse en composantes principales"),
+    ("AUC", "Area Under the Curve (aire sous la courbe ROC)"),
     ("CNN", "Convolutional Neural Network (réseau de neurones convolutif)"),
     ("F1", "Moyenne harmonique de la précision et du rappel"),
     ("IC", "Intervalle de confiance"),
     ("IDX", "Format binaire des fichiers MNIST"),
     ("KNN", "k-Nearest Neighbors (k plus proches voisins)"),
     ("LOF", "Local Outlier Factor (facteur local d'anomalie)"),
+    ("MAD", "Median Absolute Deviation (écart absolu médian)"),
     ("MLP", "Multilayer Perceptron (perceptron multicouche)"),
     ("MNIST", "Modified National Institute of Standards and Technology (base de données)"),
     ("NB", "Naive Bayes (bayésien naïf)"),
@@ -166,6 +171,7 @@ ACRONYMES = [
     ("ReLU", "Rectified Linear Unit (fonction d'activation)"),
     ("RF", "Random Forest (forêt aléatoire)"),
     ("RL", "Régression logistique"),
+    ("ROC", "Receiver Operating Characteristic (courbe ROC)"),
     ("SVM", "Support Vector Machine (machine à vecteurs de support)"),
     ("t-SNE", "t-distributed Stochastic Neighbor Embedding"),
     ("VC", "Validation croisée"),
@@ -297,7 +303,11 @@ texte("Ce rapport suit les étapes d'un processus de data mining. Nous décrivon
       "projet et la bibliographie (parties 1 et 2), puis les données, leur qualité et leur exploration "
       "(parties 3 à 5). Nous traitons ensuite les anomalies (partie 6) et le bootstrap (partie 7). La partie 8 "
       "compare cinq modèles de classification, dont nous donnons les formules, et détaille l'ajustement du "
-      "meilleur d'entre eux, un réseau de neurones convolutif. Notre question est simple : quel modèle "
+      "meilleur d'entre eux, un réseau de neurones convolutif. Les méthodes **non supervisées** (ACP, t-SNE, "
+      "détection d'images atypiques) servent à comprendre et à nettoyer les données, sans utiliser les "
+      "étiquettes. Les méthodes **supervisées** apprennent à prédire l'étiquette ; elles sont toutes réglées "
+      "et comparées avec les mêmes outils : pipeline, validation croisée stratifiée, grid search, puis "
+      "bootstrap sur le test. Notre question est simple : quel modèle "
       "reconnaît le mieux un chiffre manuscrit qu'il n'a jamais vu, et avec quelle précision ?")
 
 # ===========================================================================
@@ -381,6 +391,13 @@ tableau("qualite", "Synthèse des contrôles de qualité", ["Critère", "Contrô
     ("Homogénéité", "Classes apprentissage vs test (χ²)", "p = 0,97", "aucune"),
     ("Pertinence", "Pixels toujours nuls", "67", "retirés"),
 ], [2.8, 7.4, 2.6, 2.6])
+texte("**Test du χ² d'homogénéité.** L'hypothèse nulle H_{0} est : « les dix chiffres ont la même "
+      "répartition dans l'apprentissage et dans le test ». Avec O_{gk} l'effectif observé du chiffre k dans "
+      "le groupe g (apprentissage ou test) et E_{gk} l'effectif attendu sous H_{0} :")
+eq("χ^2=∑_(g=1)^2 ∑_(k=0)^9 (O_gk-E_gk )^2/E_gk ,  E_gk=(n_g n_k)/n")
+texte("Sous H_{0}, cette statistique suit une loi du χ² à (2 − 1)(10 − 1) = 9 degrés de liberté. Le test "
+      "suppose des observations indépendantes et des effectifs attendus d'au moins 5, ce qui est largement "
+      "le cas (près de 1 000 images par case). Avec p = 0,97, on ne rejette pas H_{0}.")
 texte("Ces contrôles ne détectent pas les étiquettes fausses ni les chiffres illisibles : c'est le rôle de "
       "la détection d'anomalies (partie 6).")
 
@@ -392,9 +409,15 @@ titre("5.1 Descripteurs statistiques", 2)
 texte("Pour résumer une image, nous utilisons la **quantité d'encre**, c'est-à-dire la somme des niveaux de "
       "gris divisée par 255 (un nombre de pixels pleins). En moyenne, 80,9 % des pixels d'une image sont "
       "vides. Le §tab:desc§ montre que les chiffres diffèrent nettement : le 1 utilise en moyenne 59,6 pixels "
-      "d'encre, le 0 plus du double (135,9). Le test de Kruskal-Wallis confirme que l'encre dépend du chiffre "
-      "(p < 0,001). Ce descripteur ne suffit pourtant pas à séparer des chiffres de densité proche, comme le "
-      "4, le 7 et le 9.")
+      "d'encre, le 0 plus du double (135,9).")
+texte("Pour le vérifier, nous utilisons le test de Kruskal-Wallis, qui compare des distributions à partir "
+      "des rangs. H_{0} : « la quantité d'encre a la même distribution pour les dix chiffres ». Avec N "
+      "images, n_{k} images du chiffre k et R̄_{k} le rang moyen de ses images :")
+eq("H=12/(N(N+1)) ∑_(k=0)^9 n_k (R̄_k-(N+1)/2)^2")
+texte("Sous H_{0}, H suit approximativement une loi du χ² à 9 degrés de liberté. Le test suppose des "
+      "observations indépendantes mais pas de loi normale, ce qui convient ici car l'encre est asymétrique "
+      "pour certains chiffres. On rejette H_{0} (p < 0,001) : l'encre dépend bien du chiffre. Ce "
+      "descripteur ne suffit pourtant pas à séparer des chiffres de densité proche, comme le 4, le 7 et le 9.")
 desc = pd.read_csv(RES / "t5_2_descripteurs_par_classe.csv")
 tableau("desc", "Descripteurs par chiffre (jeu d'apprentissage, moyennes)",
         ["Chiffre", "Part (%)", "Encre (pixels pleins)", "Écart-type de l'encre", "Largeur (pixels)"],
@@ -437,9 +460,23 @@ texte("Nous avons cherché deux types d'anomalies, uniquement dans le jeu d'appr
       "univariée (z-score robuste de la quantité d'encre, seuil |z| > 3,5) et trois méthodes multivariées "
       "appliquées chiffre par chiffre sur 50 composantes principales : l'erreur de reconstruction d'une ACP, "
       "l'Isolation Forest (Liu et al., 2008) et le LOF (Breunig et al., 2000). Une image est une **anomalie "
-      "forte** si au moins deux des trois méthodes la signalent. Pour les étiquettes, un KNN et un perceptron "
-      "multicouche prédisent chaque image en validation croisée : une étiquette est suspecte si les deux "
-      "modèles proposent, avec confiance, le même autre chiffre.")
+      "forte** si au moins deux des trois méthodes la signalent. Ces méthodes sont **non supervisées** : "
+      "elles n'utilisent pas l'étiquette.")
+texte("Le z-score robuste d'une image i de quantité d'encre e_{i} se calcule avec la médiane et l'écart "
+      "absolu médian (MAD) de son chiffre, qui ne sont pas faussés par les valeurs extrêmes :")
+eq("z_i=0,6745 (e_i-med(e))/MAD(e),  MAD(e)=med(|e_i-med(e)|)")
+texte("**Hypothèse :** à l'intérieur d'un chiffre, la quantité d'encre a une distribution à peu près "
+      "symétrique, sans quoi un seuil commun des deux côtés n'aurait pas de sens. Le facteur 0,6745 rend le "
+      "z-score comparable à celui d'une loi normale.")
+texte("Pour les étiquettes, la méthode est **supervisée** et repose sur une **validation croisée "
+      "stratifiée à 5 plis** : chaque image reçoit des probabilités calculées par un modèle qui ne l'a pas "
+      "vue pendant son apprentissage. Nous utilisons deux modèles de natures différentes, un KNN à 10 "
+      "voisins et un perceptron multicouche, sur 50 composantes principales. Une étiquette y_{i} est "
+      "suspecte si, pour les deux modèles, sa probabilité est quasi nulle et qu'ils proposent tous deux le "
+      "même autre chiffre avec une probabilité d'au moins 0,8 :")
+eq("P̂_(-i) (y=y_i∣x_i )≈0  et  max┬(k≠y_i ) P̂_(-i) (y=k∣x_i )≥0,8")
+texte("Ici P̂_{−i} désigne une probabilité estimée sans l'image i. Sans validation croisée, le modèle "
+      "aurait appris l'étiquette fausse et la confirmerait.")
 tableau("anom", "Méthodes de détection d'anomalies (jeu d'apprentissage de 60 000 images)",
         ["Méthode", "Critère", "Images signalées", "%"], [
             ("Encre (univariée)", "|z| > 3,5 dans son chiffre", "191", "0,32"),
@@ -473,18 +510,22 @@ eq("IC_95=[θ̂_(2,5 %)^* ;θ̂_(97,5 %)^* ]")
 texte("**Hypothèse.** La méthode suppose seulement que les images de test sont indépendantes et tirées de "
       "la même loi. C'est raisonnable ici : chaque image est un chiffre différent, écrit par des personnes "
       "qui ne sont pas dans l'apprentissage.")
-texte(f"Nous l'appliquons à l'accuracy des deux meilleurs modèles de la partie 8 (le CNN ajusté et le "
-      f"{COURT[SECOND]}), à leur écart, calculé sur les mêmes tirages, et à l'erreur du CNN pour chaque chiffre.")
-tableau("boot", f"Intervalles de confiance bootstrap à 95 % (B = {v(C['bootstrap_B'], 0)}, jeu de test)",
-        ["Paramètre", "Estimation", "IC à 95 %"], [
-            ("Accuracy du CNN ajusté (%)", v(b_cnn[0], 2), f"[{v(b_cnn[1], 2)} ; {v(b_cnn[2], 2)}]"),
-            (f"Accuracy du {COURT[SECOND]} (%)", v(b_sec[0], 2), f"[{v(b_sec[1], 2)} ; {v(b_sec[2], 2)}]"),
-            (f"Écart CNN – {COURT[SECOND]} (points)", v(b_diff[0], 2), f"[{v(b_diff[1], 2)} ; {v(b_diff[2], 2)}]"),
-        ], [7.5, 3.5, 5])
+texte("Nous l'appliquons à l'accuracy sur le test des cinq modèles réglés de la partie 8, à l'écart entre "
+      f"les deux meilleurs (le CNN et le {COURT[SECOND]}), à l'AUC du CNN et à l'erreur du CNN pour chaque "
+      "chiffre. L'écart est calculé sur les mêmes tirages pour les deux modèles, ce qui tient compte du fait "
+      "qu'ils sont évalués sur les mêmes images.")
+lignes_boot = [(f"Accuracy : {COURT[m]} (%)", v(D["bootstrap_acc"][m][0], 2),
+                f"[{v(D['bootstrap_acc'][m][1], 2)} ; {v(D['bootstrap_acc'][m][2], 2)}]") for m in ORDRE5]
+lignes_boot += [(f"Écart CNN – {COURT[SECOND]} (points)", v(b_diff[0], 2), f"[{v(b_diff[1], 2)} ; {v(b_diff[2], 2)}]"),
+                ("AUC macro du CNN", v(AUC_CNN[0], 5), f"[{v(AUC_CNN[1], 5)} ; {v(AUC_CNN[2], 5)}]")]
+tableau("boot", f"Intervalles de confiance bootstrap à 95 % sur le jeu de test (B = {v(D['bootstrap_B'], 0)} ; "
+        "1 000 tirages pour l'AUC)", ["Paramètre", "Estimation", "IC à 95 %"], lignes_boot, [7.5, 3.5, 5])
 pire = max(err_cl, key=err_cl.get)
 meilleur = min(err_cl, key=err_cl.get)
-texte(f"L'intervalle de l'écart ne contient pas 0 : le CNN est meilleur que le {COURT[SECOND]} dans "
-      f"{v(C['boot_diff_part_positive_pct'], 0)} % des tirages, et sa supériorité ne tient pas au hasard. "
+texte("Les intervalles des cinq modèles ne se chevauchent pas, sauf ceux du KNN et de la forêt aléatoire, "
+      "très proches. L'intervalle de l'écart entre le CNN et le "
+      f"{COURT[SECOND]} ne contient pas 0 : le CNN est meilleur dans {v(D['boot_diff_part_positive_pct'], 0)} % "
+      "des tirages, et sa supériorité ne tient pas au hasard. "
       f"Par chiffre (§fig:boot§, à droite), l'erreur du CNN va de {v(err_cl[meilleur], 2)} % (chiffre "
       f"{meilleur}) à {v(err_cl[pire], 2)} % (chiffre {pire}), mais les intervalles se chevauchent : avec "
       "environ 1 000 images par chiffre et si peu d'erreurs, on ne peut pas affirmer qu'un chiffre est plus "
@@ -508,6 +549,14 @@ eq("P_k=〖VP〗_k/(〖VP〗_k+〖FP〗_k ),  R_k=〖VP〗_k/(〖VP〗_k+〖FN�
 texte("Nous suivons l'accuracy, adaptée car les classes sont équilibrées, et le F1-score macro, qui donne "
       "le même poids à chacun des dix chiffres :")
 eq("Accuracy=1/n ∑_(i=1)^n 𝟙(ŷ_i=y_i),  F1_macro=1/10 ∑_(k=0)^9 (2 P_k R_k)/(P_k+R_k)")
+texte("Ces deux mesures ne regardent que le chiffre choisi. La **courbe ROC** utilise aussi la probabilité "
+      "p̂_{k}(x) donnée par le modèle. Pour le chiffre k contre tous les autres, on fait varier un seuil s et "
+      "l'on trace le taux de vrais positifs en fonction du taux de faux positifs :")
+eq("TVP_k (s)=P(p̂_k (x)≥s∣y=k),  TFP_k (s)=P(p̂_k (x)≥s∣y≠k)")
+texte("L'**AUC** est l'aire sous cette courbe. Elle vaut 0,5 pour un modèle qui répond au hasard et 1 pour "
+      "un modèle parfait. Elle s'interprète comme la probabilité qu'un vrai k reçoive une probabilité p̂_{k} "
+      "plus forte qu'une image d'un autre chiffre. Nous faisons la moyenne des dix AUC (AUC macro) :")
+eq("AUC_k=P(p̂_k (x)>p̂_k (x')∣y=k, y'≠k),  AUC_macro=1/10 ∑_(k=0)^9 AUC_k")
 texte("**Validation croisée stratifiée.** On découpe le sous-échantillon en K plis F_{1}, …, F_{K} de même "
       "taille. Le modèle apprend sur K − 1 plis et il est évalué sur le pli restant, et l'on recommence K "
       "fois pour que chaque pli serve une fois d'évaluation. Le score retenu est la moyenne des K scores, "
@@ -519,17 +568,26 @@ texte("Le découpage est **stratifié** : chaque pli garde la même proportion d
       "K = 3 pour l'ajustement du CNN, plus coûteux. Tous les modèles voient exactement les mêmes plis "
       "(graine aléatoire fixée à 503).")
 
-titre("8.1 Sélection des prédicteurs", 2)
-texte("Après le retrait des 67 pixels toujours vides, il reste 717 prédicteurs très corrélés entre "
-      "voisins. Pour les deux modèles sensibles au nombre de variables (bayésien naïf et KNN), nous les "
-      "remplaçons par les premières composantes de l'ACP. On diagonalise la matrice de covariance des "
-      "pixels, puis on projette chaque image sur les K premiers vecteurs propres, rangés dans V_{K} :")
+titre("8.1 Pipeline et sélection des prédicteurs", 2)
+texte("**Pipeline.** Chaque modèle classique est écrit comme une chaîne de deux étapes (un *pipeline* de "
+      "scikit-learn) : une réduction éventuelle par ACP, puis le classifieur. Tout ce qui est appris à "
+      "partir des données, y compris les axes de l'ACP, est recalculé sur les seuls plis d'apprentissage à "
+      "chaque tour de validation croisée. Sans cela, l'ACP aurait « vu » les images d'évaluation et les "
+      "scores seraient trop optimistes : c'est ce qu'on appelle une fuite de données. Le pipeline permet "
+      "aussi de régler l'ACP et le modèle en même temps dans le grid search (partie 8.4).")
+texte("**Sélection des prédicteurs.** Après le retrait des 67 pixels toujours vides, il reste 717 "
+      "prédicteurs très corrélés entre voisins. On peut les remplacer par les premières composantes de "
+      "l'ACP. On diagonalise la matrice de covariance des pixels, puis on projette chaque image sur les K "
+      "premiers vecteurs propres, rangés dans V_{K} :")
 eq("Σ=1/n ∑_(i=1)^n (x_i-x̄)(x_i-x̄)^⊤,  z=V_K^⊤ (x-x̄),  τ_K=(∑_(j=1)^K λ_j)/(∑_(j=1)^717 λ_j )")
 texte("Les λ_{j} sont les valeurs propres de Σ, rangées de la plus grande à la plus petite, et τ_{K} est la "
-      "part de variance gardée par les K premières composantes. Nous avons choisi K par validation croisée "
-      f"stratifiée à 5 plis avec le KNN (§fig:selk§) : l'accuracy est maximale vers 35-50 composantes. Nous retenons "
-      f"K = {C['acp_k_retenu']}, qui garde 82,5 % de la variance avec quatorze fois moins de variables. Les "
-      "trois autres modèles reçoivent les 717 pixels, car ils sélectionnent eux-mêmes l'information utile.")
+      "part de variance gardée par les K premières composantes. Une première validation croisée stratifiée "
+      "à 5 plis avec le KNN (§fig:selk§) montre que l'accuracy est maximale vers 35 à 50 composantes, et "
+      "qu'au-delà les composantes ajoutées apportent surtout du bruit. Nous avons donc mis ce choix dans la "
+      "grille du grid search (partie 8.4) : pour le bayésien naïf et le KNN, K vaut 20, 35, 50 ou 87 ; pour "
+      "la régression logistique et la forêt, on compare les 717 pixels à 50 (et 87) composantes. Les "
+      "variables sont donc choisies par validation croisée, comme les autres hyperparamètres. Le CNN reçoit toujours l'image "
+      "entière de 28 × 28 pixels, car ses convolutions ont besoin de la position des pixels.")
 figure("selk", "fig8_1_selection_acp.png", 9.5, "Accuracy du KNN en validation croisée selon le nombre de "
        "composantes principales")
 
@@ -539,34 +597,39 @@ texte("Nous avons choisi cinq modèles de familles différentes (Hastie et al., 
 texte("**1. Bayésien naïf gaussien (NB).** Il applique la formule de Bayes en supposant les variables "
       "indépendantes à l'intérieur de chaque chiffre, chacune suivant une loi normale de moyenne μ_{kj} et "
       "de variance σ_{kj}^{2} estimées sur l'apprentissage :")
-eq("ŷ=arg max┬k [P(y=k) ∏_(j=1)^50 1/√(2πσ_kj^2 ) e^(-(z_j-μ_kj )^2/(2σ_kj^2 ))]")
-texte("*Hypothèses :* les 50 composantes sont indépendantes sachant le chiffre, et chacune suit une loi "
+eq("ŷ=arg max┬k [P(y=k) ∏_(j=1)^K 1/√(2πσ_kj^2 ) e^(-(z_j-μ_kj )^2/(2σ_kj^2 ))]")
+texte("*Hypothèses :* les K composantes sont indépendantes sachant le chiffre, et chacune suit une loi "
       "normale dans chaque chiffre. L'ACP aide un peu, car ses composantes sont non corrélées sur "
       "l'ensemble des images, mais elles ne le sont pas à l'intérieur de chaque chiffre : l'hypothèse reste "
-      "fausse, et c'est la principale limite de ce modèle.")
+      "fausse, et c'est la principale limite de ce modèle. Pour éviter des variances quasi nulles, on ajoute "
+      "à chaque σ_{kj}^{2} une petite quantité ε proportionnelle à la plus grande variance (lissage), réglée "
+      "par grid search avec K.")
 texte("**2. Régression logistique multinomiale (RL).** Elle modélise la probabilité de chaque chiffre par "
       "une fonction softmax d'une combinaison linéaire des pixels. Les coefficients β sont estimés en "
-      "maximisant la vraisemblance, avec une pénalité L2 (C = 0,1) qui évite des coefficients trop grands :")
+      "maximisant la vraisemblance, avec une pénalité L2 qui évite des coefficients trop grands. Plus C est "
+      "petit, plus la pénalité est forte :")
 eq("P(y=k∣x)=e^(β_k0+β_k^⊤ x)/(∑_(l=0)^9 e^(β_l0+β_l^⊤ x) )")
 eq("β̂=arg max┬β [∑_(i=1)^n log P(y_i∣x_i )-1/(2C) ∑_(k=0)^9 ‖β_k ‖^2 ]")
 texte("*Hypothèses :* les images sont indépendantes, et le logarithme du rapport des probabilités de deux "
       "chiffres est une fonction linéaire des pixels. Les frontières entre chiffres sont donc des "
       "hyperplans, ce qui est trop rigide pour des formes aussi variées.")
-texte("**3. k plus proches voisins (KNN).** Pour une nouvelle image, on cherche les k = 3 images "
+texte("**3. k plus proches voisins (KNN).** Pour une nouvelle image, on cherche l'ensemble V(z) des k images "
       "d'apprentissage les plus proches au sens de la distance euclidienne, puis chacune vote pour son "
-      "chiffre avec un poids inversement proportionnel à sa distance (réglage repris de l'article) :")
-eq("d(z,z_i )=√(∑_(j=1)^50 (z_j-z_ij )^2 ),  ŷ=arg max┬k ∑_(i∈V_3 (z)) 𝟙(y_i=k)/d(z,z_i ) ")
+      "chiffre. Le vote est soit simple (poids w_{i} = 1), soit pondéré par l'inverse de la distance "
+      "(w_{i} = 1/d) ; k et le type de vote sont réglés par grid search :")
+eq("d(z,z_i )=√(∑_(j=1)^K (z_j-z_ij )^2 ),  ŷ=arg max┬c ∑_(i∈V(z)) w_i 𝟙(y_i=c)")
 texte("*Hypothèses :* aucune loi n'est supposée (méthode non paramétrique). On admet seulement que deux "
       "images proches au sens de la distance euclidienne représentent le même chiffre, et que toutes les "
       "composantes comptent autant dans cette distance.")
-texte("**4. Forêt aléatoire (RF).** Elle construit 300 arbres de décision, chacun sur un échantillon "
-      "bootstrap des images et en tirant au hasard les pixels candidats à chaque nœud (Breiman, 2001). "
+texte("**4. Forêt aléatoire (RF).** Elle construit M arbres de décision, chacun sur un échantillon "
+      "bootstrap des images et en tirant au hasard m variables candidates à chaque nœud (Breiman, 2001). "
       "Chaque nœud est coupé de façon à réduire l'impureté de Gini G, où p_{k} est la part du chiffre k dans "
       "le nœud. La prédiction est le vote majoritaire des arbres T_{b} :")
-eq("G=1-∑_(k=0)^9 p_k^2,  ŷ=arg max┬k ∑_(b=1)^300 𝟙(T_b (x)=k)")
-texte("À chaque nœud, l'algorithme garde le pixel j et le seuil s qui font le plus baisser l'impureté, en "
-      "pondérant les deux nœuds fils G_{g} et G_{d} par leurs effectifs n_{g} et n_{d}. Le nombre de pixels "
-      "tirés à chaque nœud vaut √717 ≈ 26 :")
+eq("G=1-∑_(k=0)^9 p_k^2,  ŷ=arg max┬k ∑_(b=1)^M 𝟙(T_b (x)=k)")
+texte("À chaque nœud, l'algorithme garde la variable j et le seuil s qui font le plus baisser l'impureté, "
+      "en pondérant les deux nœuds fils G_{g} et G_{d} par leurs effectifs n_{g} et n_{d}. Le nombre d'arbres "
+      "M (100 ou 300) et le nombre m de variables tirées (√p ou log_{2} p, pour p variables) sont réglés par "
+      "grid search :")
 eq("ΔG=G-(n_g/n G_g+n_d/n G_d )")
 texte("*Hypothèses :* aucune loi n'est supposée. La méthode repose sur le fait que des arbres assez "
       "différents les uns des autres font des erreurs peu corrélées, que le vote moyenne.")
@@ -590,12 +653,15 @@ texte("*Hypothèses :* aucune loi n'est supposée sur les pixels. L'architecture
       "dans l'image, d'où des filtres partagés sur toute l'image. Ces deux hypothèses sont vraies pour des "
       "chiffres manuscrits.")
 
-titre("8.3 Comparaison en validation croisée", 2)
-texte("Les cinq modèles sont comparés avec les réglages décrits plus haut sur les mêmes 5 plis stratifiés "
-      "du sous-échantillon : chaque modèle apprend sur 4 plis (9 600 images, 960 par chiffre) et il est "
-      "évalué sur le cinquième (2 400 images), cinq fois de suite (§tab:cv§).")
+titre("8.3 Point de départ : comparaison en validation croisée", 2)
+texte("Nous avons d'abord comparé les cinq modèles avec des réglages de départ simples : 50 composantes "
+      "principales pour le bayésien naïf et le KNN, C = 0,1 pour la régression logistique, k = 3 voisins "
+      "avec vote pondéré pour le KNN (réglage de l'article), 300 arbres et m = √p pour la forêt, η = 0,001 "
+      "et p = 0,25 pour le CNN. Tous sont évalués sur les mêmes 5 plis stratifiés du sous-échantillon : "
+      "chaque modèle apprend sur 4 plis (9 600 images, 960 par chiffre) et il est évalué sur le cinquième "
+      "(2 400 images), cinq fois de suite (§tab:cv§).")
 ordre = sorted(CV, key=lambda k: -CV[k]["acc"])
-tableau("cv", "Comparaison des cinq modèles en validation croisée à 5 plis (12 000 images)",
+tableau("cv", "Comparaison des cinq modèles avec leurs réglages de départ (VC stratifiée à 5 plis, 12 000 images)",
         ["Modèle", "Accuracy (%)", "Écart-type (points)", "F1 macro (%)", "Apprentissage (s)"],
         [(k, v(CV[k]["acc"], 2), v(CV[k]["sd"], 2), v(CV[k]["f1"], 2), v(CV[k]["fit_s"], 1)) for k in ordre],
         [5.4, 2.6, 3, 2.6, 2.8])
@@ -605,10 +671,61 @@ texte(f"Le CNN arrive nettement en tête ({v(c_cnn['acc'])} %), avec le plus pet
       f"({v(CV['Régression logistique']['acc'])} %) est limitée par ses frontières linéaires, et le bayésien "
       f"naïf ({v(CV['Bayésien naïf gaussien']['acc'])} %) par son hypothèse d'indépendance, fausse pour des "
       "pixels voisins. Le F1 macro suit l'accuracy : aucun chiffre n'est sacrifié. Le CNN est en revanche "
-      "le plus long à entraîner. Nous retenons le CNN et l'ajustons.")
+      "le plus long à entraîner. Ces réglages ont été choisis à la main : la partie suivante vérifie, pour "
+      "chaque modèle, s'il existe de meilleurs réglages.")
 
-titre("8.4 Ajustement du CNN par grid search", 2)
-texte("**Paramètres ajustés.** Nous avons réglé les deux hyperparamètres qui comptent le plus pour un petit "
+titre("8.4 Réglage des hyperparamètres par grid search", 2)
+texte("Un **hyperparamètre** est un réglage fixé avant l'apprentissage (k pour le KNN, C pour la "
+      "régression logistique…), contrairement aux paramètres, que le modèle estime lui-même. Le grid search "
+      "teste toutes les combinaisons d'une grille Θ, c'est-à-dire le produit des valeurs choisies pour chaque "
+      "hyperparamètre, et garde celle qui a la meilleure accuracy en validation croisée stratifiée :")
+eq("θ̂=arg max┬(θ∈Θ) Acc_CV (θ),  |Θ|=∏_(h=1)^H n_h")
+texte("Ici n_{h} est le nombre de valeurs testées pour l'hyperparamètre h. Pour le KNN, par exemple, "
+      "4 valeurs de K × 4 valeurs de k × 2 types de vote donnent 32 combinaisons, soit 160 apprentissages "
+      "avec 5 plis. Grâce au pipeline (partie 8.1), l'ACP est refaite à chaque pli : le nombre K de "
+      "composantes est donc réglé exactement comme les autres hyperparamètres. Le §tab:gs5§ donne les "
+      "grilles et les combinaisons retenues. Pour le CNN, chaque apprentissage dure plusieurs minutes : sa "
+      "grille est plus petite et nous avons utilisé 3 plis au lieu de 5.")
+GRILLE_TXT = {
+    "Bayésien naïf gaussien": ("K ∈ {20, 35, 50, 87} ; ε ∈ {10⁻⁹, 10⁻³, 10⁻¹}", "K = 87, ε = 10⁻³"),
+    "Régression logistique": ("variables ∈ {717 pixels, ACP 50, ACP 87} ; C ∈ {0,01 ; 0,1 ; 1}",
+                              "717 pixels, C = 0,1"),
+    "KNN": ("K ∈ {20, 35, 50, 87} ; k ∈ {1, 3, 5, 7} ; vote simple ou pondéré", "K = 35, k = 5, vote pondéré"),
+    "Forêt aléatoire": ("variables ∈ {717 pixels, ACP 50} ; M ∈ {100, 300} ; m ∈ {√p, log₂ p}",
+                        "717 pixels, M = 300, m = √p"),
+    "CNN": ("η ∈ {0,001 ; 0,003} ; p ∈ {0,1 ; 0,25 ; 0,4}", f"η = {v(cp['lr'], 3)}, p = {v(cp['dropout'], 2)}"),
+}
+DEPART = {"Bayésien naïf gaussien": CV["Bayésien naïf gaussien"]["acc"],
+          "Régression logistique": CV["Régression logistique"]["acc"], "KNN": CV["KNN (k = 3)"]["acc"],
+          "Forêt aléatoire": CV["Forêt aléatoire"]["acc"], "CNN": float(defaut.accuracy_pct)}
+
+
+def nom_court(m):
+    return m if m in ("KNN", "CNN") else COURT[m].capitalize()
+
+
+tableau("gs5", "Grid search des cinq modèles : grilles testées et accuracy en validation croisée stratifiée "
+        "(5 plis ; 3 plis pour le CNN)",
+        ["Modèle", "Grille testée", "Nombre", "Combinaison retenue", "Accuracy départ → réglée (%)"],
+        [(nom_court(m), GRILLE_TXT[m][0], str(GS5[m]["n_combinaisons"]), GRILLE_TXT[m][1],
+          f"{v(DEPART[m], 2)} → {v(GS5[m]['acc'], 2)}") for m in ORDRE5],
+        [2.6, 5.6, 1.6, 3.6, 3.1])
+texte("**Ce que montre le grid search.** Les gains sont faibles pour les modèles classiques : "
+      f"+{v(GS5['Bayésien naïf gaussien']['acc'] - DEPART['Bayésien naïf gaussien'], 2)} point pour le "
+      f"bayésien naïf, +{v(GS5['KNN']['acc'] - DEPART['KNN'], 2)} point pour le KNN, et aucun pour la "
+      "régression logistique et la forêt, dont les réglages de départ étaient déjà les meilleurs de la "
+      "grille. Le grid search montre surtout ce que coûte un mauvais réglage : la pire combinaison donne "
+      f"{v(GS5['Bayésien naïf gaussien']['acc_pire'], 1)} % pour le bayésien naïf et "
+      f"{v(GS5['Forêt aléatoire']['acc_pire'], 1)} % pour la forêt. Pour la sélection des prédicteurs, "
+      "les résultats ne vont pas tous dans le même sens. Le KNN préfère 35 composantes, car la distance "
+      "euclidienne est brouillée par les variables peu utiles. Le bayésien naïf préfère 87 composantes, "
+      "avec un lissage ε = 10⁻³. La régression logistique et la forêt gardent les 717 pixels, car elles "
+      "font elles-mêmes le tri, par les coefficients ou par le choix des variables à chaque nœud.")
+texte("Une limite est à garder en tête : la meilleure accuracy du grid search est un peu optimiste, "
+      "puisqu'on a choisi la combinaison qui a eu la meilleure note sur ces mêmes plis. Des écarts de "
+      "0,1 point entre combinaisons ne sont pas significatifs, avec des écarts-types entre plis de 0,3 à "
+      "0,7 point. C'est pour cela que le jeu de test reste à part jusqu'à la fin.")
+texte("**Le cas du CNN.** Nous avons réglé les deux hyperparamètres qui comptent le plus pour un petit "
       "réseau :")
 texte("le **taux d'apprentissage η**, c'est-à-dire la taille du pas de la descente de gradient. Trop petit, "
       "le réseau apprend lentement ; trop grand, il oscille sans converger. Valeurs testées : 0,001 (valeur "
@@ -616,48 +733,75 @@ texte("le **taux d'apprentissage η**, c'est-à-dire la taille du pas de la desc
 texte("le **taux de dropout p**, qui règle la force de la régularisation. Trop faible, le réseau risque le "
       "surapprentissage ; trop fort, il n'apprend plus assez. Valeurs testées : 0,1, 0,25 et 0,4.", puce=True)
 texte("Les autres réglages sont fixés : l'architecture décrite plus haut, des lots de 128 images, 6 époques "
-      "(passages sur les données) et un taux d'apprentissage qui décroît en cosinus d'une époque à l'autre.")
-texte("**Procédure.** La grille croise 2 × 3 = 6 combinaisons. Pour chacune, nous faisons une validation "
-      "croisée stratifiée à 3 plis sur le sous-échantillon de 12 000 images : le réseau apprend sur 8 000 images et "
-      "il est évalué sur les 4 000 restantes, trois fois. Cela fait 18 entraînements, environ 35 minutes de "
-      "calcul. Nous avons pris 3 plis au lieu de 5 pour limiter ce temps. La combinaison retenue est celle "
-      "qui a la meilleure accuracy moyenne. Le jeu de test n'intervient à aucun moment (§tab:gs§).")
+      "(passages sur les données) et un taux d'apprentissage qui décroît en cosinus d'une époque à l'autre. "
+      "Les 6 combinaisons × 3 plis font 18 entraînements, environ 35 minutes de calcul (§tab:gs§).")
 lignes = [(v(r.lr, 3), v(r.dropout, 2), v(r.accuracy_pct, 2), v(r.ecart_type_pct, 2)) for r in gs.itertuples()]
-tableau("gs", "Grid search du CNN : accuracy moyenne en validation croisée à 3 plis",
+tableau("gs", "Grid search du CNN : accuracy moyenne en validation croisée stratifiée à 3 plis",
         ["Taux d'apprentissage η", "Dropout p", "Accuracy (%)", "Écart-type (points)"], lignes, [4.4, 3, 3.6, 4])
 gs_lr = gs.groupby("lr").accuracy_pct.mean()
-texte(f"**Résultat.** La meilleure combinaison est η = {v(cp['lr'], 3)} et p = {v(cp['dropout'], 2)}, avec "
-      f"{v(C['cnn_gs_acc'], 2)} %, contre {v(defaut.accuracy_pct, 2)} % pour le réglage par défaut "
-      f"(η = 0,001, p = 0,25). Le taux d'apprentissage compte le plus : passer de 0,001 à 0,003 fait gagner "
-      f"en moyenne {v(gs_lr[0.003] - gs_lr[0.001], 1)} point, car avec seulement 6 époques un pas plus grand "
-      "permet d'aller plus loin dans l'apprentissage. Le dropout joue moins : 0,1 et 0,25 donnent des scores "
+texte(f"La meilleure combinaison est η = {v(cp['lr'], 3)} et p = {v(cp['dropout'], 2)}, avec "
+      f"{v(C['cnn_gs_acc'], 2)} %, contre {v(defaut.accuracy_pct, 2)} % pour le réglage de départ. Le taux "
+      f"d'apprentissage compte le plus : passer de 0,001 à 0,003 fait gagner en moyenne "
+      f"{v(gs_lr[0.003] - gs_lr[0.001], 1)} point, car avec seulement 6 époques un pas plus grand permet "
+      "d'aller plus loin dans l'apprentissage. Le dropout joue moins : 0,1 et 0,25 donnent des scores "
       "équivalents, alors que 0,4 régularise trop.")
-texte(f"**Modèle final.** Avec ces réglages, le CNN est entraîné sur les 59 922 images pendant 12 époques. "
-      "Nous ajoutons une **augmentation de données** : à chaque passage, les images sont légèrement tournées "
-      "(± 10°), agrandies ou réduites (± 10 %) et décalées (± 2 pixels) au hasard (Simard et al., 2003). Le "
-      "réseau apprend ainsi que ces petites variations ne changent pas le chiffre, ce qui est utile pour des "
-      f"chiffres dessinés moins bien centrés que ceux de MNIST. La perte passe de {v(pertes[0], 2)} à la "
-      f"première époque à {v(pertes[-1], 2)} à la dernière.")
+texte("**Modèles finaux.** Chaque modèle est ensuite réentraîné avec sa combinaison retenue sur les "
+      "59 922 images d'apprentissage. Le CNN l'est pendant 12 époques, avec une **augmentation de "
+      "données** : à chaque passage, les images sont légèrement tournées (± 10°), agrandies ou réduites "
+      "(± 10 %) et décalées (± 2 pixels) au hasard (Simard et al., 2003). Le réseau apprend ainsi que ces "
+      "petites variations ne changent pas le chiffre, ce qui est utile pour des chiffres dessinés moins bien "
+      f"centrés que ceux de MNIST. Sa perte passe de {v(pertes[0], 2)} à la première époque à "
+      f"{v(pertes[-1], 2)} à la dernière.")
 
-titre("8.5 Prédiction sur le jeu de test", 2)
-ordre_t = sorted(T, key=lambda k: -T[k]["acc"])
-tableau("test", "Résultats sur les 10 000 images de test (modèles appris sur 59 922 images)",
-        ["Modèle", "Accuracy (%)", "Erreur (%)", "F1 macro (%)"],
-        [(k, v(T[k]["acc"], 2), v(T[k]["err"], 2), v(T[k]["f1"], 2)) for k in ordre_t], [6.4, 3, 3, 3])
-texte(f"Le CNN ajusté ne se trompe que sur {C['cnn_n_erreurs']} images sur 10 000, soit {v(cnn['err'], 2)} % "
-      f"d'erreur, contre {v(sec['err'], 2)} % pour le {COURT[SECOND]}, deuxième (§tab:test§). Il divise par "
-      f"{v(2.08 / cnn['err'], 0)} l'erreur du meilleur modèle de l'article (2,08 %), alors que nous n'avons "
-      "jamais utilisé le test pour le régler. Tous les modèles font mieux qu'en validation croisée, car ils "
-      "apprennent cette fois sur cinq fois plus d'images.")
+titre("8.5 Évaluation sur le jeu de test", 2)
+texte("Les cinq modèles finaux sont évalués une seule fois sur les 10 000 images de test. Pour repérer le "
+      "surapprentissage, nous calculons aussi leur accuracy sur les images d'apprentissage : un modèle qui "
+      "réussit bien mieux sur les images qu'il a apprises que sur des images nouvelles a appris par cœur "
+      "plutôt que généralisé (§tab:test§ et §fig:tt§).")
+ordre_t = sorted(ORDRE5, key=lambda m: -BIL[m]["acc_test"])
+tableau("test", "Modèles réglés : accuracy en apprentissage (59 922 images) et sur le test (10 000 images)",
+        ["Modèle", "Apprentissage (%)", "Test (%)", "Écart (points)", "F1 macro test (%)", "AUC test"],
+        [(nom_court(m), v(BIL[m]["acc_app"], 2), v(BIL[m]["acc_test"], 2), v(BIL[m]["ecart"], 2),
+          v(BIL[m]["f1"], 2), v(AUC_CNN[0], 5) if m == "CNN" else v(BIL[m]["auc"], 4)) for m in ordre_t],
+        [3.6, 2.8, 2, 2.4, 2.8, 2.4])
+figure("tt", "fig8_7_train_test.png", 14, "Accuracy en apprentissage et sur le test des cinq modèles réglés, "
+       "avec l'intervalle de confiance bootstrap à 95 % du test")
+texte(f"**Le meilleur modèle est le CNN.** Il ne se trompe que sur {C['cnn_n_erreurs']} images sur 10 000, "
+      f"soit {v(cnn['err'], 2)} % d'erreur, contre {v(sec['err'], 2)} % pour le {COURT[SECOND]}, deuxième. Il "
+      f"divise par {v(2.08 / cnn['err'], 0)} l'erreur du meilleur modèle de l'article (2,08 %), alors que nous "
+      "n'avons jamais utilisé le test pour le régler. Tous les modèles font mieux qu'en validation croisée, "
+      "car ils apprennent cette fois sur cinq fois plus d'images.")
+texte("**Surapprentissage.** Le KNN et la forêt aléatoire atteignent 100 % en apprentissage, mais perdent "
+      f"{v(BIL['KNN']['ecart'], 1)} et {v(BIL['Forêt aléatoire']['ecart'], 1)} points sur le test. Pour le "
+      "KNN, ce 100 % ne veut rien dire : chaque image d'apprentissage est sa propre voisine, à distance "
+      "nulle. Pour la forêt, les arbres sont développés jusqu'au bout et mémorisent les images. Le bayésien "
+      "naïf et la régression logistique ont presque la même accuracy en apprentissage et en test : ces "
+      "modèles simples ne surapprennent pas, mais ils sont trop rigides pour bien séparer les chiffres "
+      "(sous-apprentissage). Le CNN réunit les deux qualités : très bon en apprentissage "
+      f"({v(BIL['CNN']['acc_app'], 2)} %) et presque autant sur le test ({v(BIL['CNN']['acc_test'], 2)} %). "
+      "Le dropout et l'augmentation de données l'ont empêché d'apprendre par cœur.")
+texte("**Courbes ROC.** Toutes les AUC dépassent 0,98 (§fig:roc§), car l'AUC mesure seulement si le bon "
+      "chiffre reçoit une probabilité plus forte que les autres, ce qui est presque toujours le cas. Les "
+      "différences apparaissent pour de très faibles taux de faux positifs, d'où l'échelle logarithmique. "
+      f"Le CNN est le meilleur ({v(AUC_CNN[0], 5)}, IC bootstrap [{v(AUC_CNN[1], 5)} ; {v(AUC_CNN[2], 5)}]). "
+      f"La forêt aléatoire a une AUC plus forte que le KNN ({v(BIL['Forêt aléatoire']['auc'], 4)} contre "
+      f"{v(BIL['KNN']['auc'], 4)}) alors que son accuracy est plus faible : avec 5 voisins, les "
+      "probabilités du KNN ne prennent que quelques valeurs, ce qui classe moins finement les images.")
+figure("roc", "fig8_8_roc.png", 10, "Courbes ROC des cinq modèles sur le test (un chiffre contre les autres, "
+       "toutes classes réunies)")
 if NET:
-    texte(f"Le retrait des 78 étiquettes suspectes n'a pas d'effet mesurable : le KNN appris sur les 60 000 "
-          f"images d'origine fait {NET['n_erreurs_sans']} erreurs sur le test, contre {NET['n_erreurs_avec']} "
-          "après nettoyage. 78 images sur 60 000 pèsent trop peu pour changer le résultat ; le nettoyage reste "
-          "une précaution qui évite d'apprendre des associations fausses.")
+    texte(f"**Effet du nettoyage.** Le retrait des 78 étiquettes suspectes n'a pas d'effet mesurable : le KNN "
+          f"à 3 voisins appris sur les 60 000 images d'origine fait {NET['n_erreurs_sans']} erreurs sur le "
+          f"test, contre {NET['n_erreurs_avec']} après nettoyage. 78 images sur 60 000 pèsent trop peu pour "
+          "changer le résultat ; le nettoyage reste une précaution qui évite d'apprendre des associations "
+          "fausses.")
 conf = ", ".join(re.sub(r"\((\d+)\)", r"(\1 fois)", c) for c in C["cnn_confusions"][:3])
-texte(f"La matrice de confusion (§fig:conf§) montre des erreurs dispersées. Les plus fréquentes sont : {conf}. "
-      "Elles concernent des chiffres de forme proche, déjà repérés lors de l'exploration. Les images mal "
-      "classées (annexe 3) sont souvent difficiles à lire, même pour nous.")
+texte(f"**Matrice de confusion.** Celle du CNN (§fig:conf§) montre des erreurs dispersées. Les plus "
+      f"fréquentes sont : {conf}. Elles concernent des chiffres de forme proche, déjà repérés lors de "
+      "l'exploration. Les matrices des cinq modèles (annexe 3) montrent que la confusion du 4 avec le 9 "
+      "revient pour tous les modèles, et que le bayésien naïf et la régression logistique confondent aussi "
+      "souvent le 5 avec le 3 et le 2 avec le 8. Les images mal classées par le CNN "
+      "(annexe 3) sont souvent difficiles à lire, même pour nous.")
 figure("conf", "fig8_4_confusion_cnn.png", 8.5, "Matrice de confusion du CNN sur le test (% de chaque chiffre réel)")
 
 titre("8.6 Test sur nos propres chiffres", 2)
@@ -675,12 +819,17 @@ texte("Ce projet nous a fait parcourir toutes les étapes d'une étude de data m
       "le plan technique, mais la détection d'anomalies a tout de même révélé 78 étiquettes probablement "
       "fausses. L'exploration a montré que l'information est très redondante, ce qui a guidé la réduction "
       "par ACP.")
-texte(f"Parmi les cinq modèles comparés, le réseau convolutif est le meilleur. Après un grid search sur le "
-      f"taux d'apprentissage et le dropout, il reconnaît {v(cnn['acc'], 2)} % des 10 000 images de test, avec "
-      f"un intervalle de confiance bootstrap de [{v(b_cnn[1], 2)} % ; {v(b_cnn[2], 2)} %]. Nous en retenons "
-      "trois recommandations : choisir un CNN pour ce type d'images, régler les modèles par validation croisée "
-      "en gardant le test pour la fin, et donner un intervalle de confiance avec chaque performance. Il "
-      "resterait à entraîner le modèle sur des écritures plus variées, européennes notamment.")
+texte("Les cinq modèles ont été construits sous forme de pipelines et réglés par grid search en "
+      "validation croisée stratifiée, le nombre de composantes principales faisant partie de la grille. Le "
+      f"réseau convolutif est le meilleur : il reconnaît {v(cnn['acc'], 2)} % des 10 000 images de test, avec "
+      f"un intervalle de confiance bootstrap de [{v(b_cnn[1], 2)} % ; {v(b_cnn[2], 2)} %], et son AUC est "
+      "quasi égale à 1. C'est aussi le seul modèle à la fois très performant et sans surapprentissage. Le "
+      "grid search a peu amélioré les modèles classiques, mais il a confirmé que nos réglages étaient "
+      "solides et montré ce que coûte un mauvais réglage.")
+texte("Nous en retenons trois recommandations : choisir un CNN pour ce type d'images, régler les modèles "
+      "par validation croisée en gardant le test pour la fin, et donner un intervalle de confiance avec "
+      "chaque performance. Il resterait à entraîner le modèle sur des écritures plus variées, européennes "
+      "notamment.")
 
 # ===========================================================================
 # RÉFÉRENCES
@@ -735,13 +884,24 @@ texte(f"Tout le code est sur [GitHub]({GH}). Chaque lien ouvre le fichier comple
 for chemin, role in [
         ("notebooks/SAE503_MNIST_exploration.ipynb", "parties 3 à 5 : données, qualité, exploration"),
         ("notebooks/SAE503_MNIST_anomalies.ipynb", "partie 6 : détection d'anomalies"),
-        ("scripts/modelisation.py", "parties 7 et 8 : bootstrap, ACP, cinq modèles, grid search, test"),
+        ("scripts/modelisation.py", "partie 8 : ACP, cinq modèles, grid search et entraînement du CNN"),
+        ("scripts/complements_p8.py", "parties 7 et 8 : pipelines et grid search des modèles classiques, "
+                                      "apprentissage / test, ROC et AUC, bootstrap"),
         ("scripts/cnn.py", "architecture et entraînement du CNN (PyTorch)"),
         ("scripts/test_chiffres_externes.py", "test sur les chiffres écrits avec des polices"),
         ("app/app.py", "application Streamlit"),
 ]:
     texte(f"[{chemin}]({gh(chemin)}) : {role}", puce=True)
-texte("Extrait 1 : grid search du CNN en validation croisée à 3 plis (partie 8.4).")
+texte("Extrait 1 : pipeline et grid search du KNN en validation croisée stratifiée (partie 8.4).")
+code([
+    "cv5 = StratifiedKFold(5, shuffle=True, random_state=503)",
+    "pipe = Pipeline([(\"acp\", PCA()), (\"modele\", KNeighborsClassifier())])",
+    "grille = {\"acp__n_components\": [20, 35, 50, 87], \"modele__n_neighbors\": [1, 3, 5, 7],",
+    "          \"modele__weights\": [\"uniform\", \"distance\"]}",
+    "gs = GridSearchCV(pipe, grille, cv=cv5, scoring=\"accuracy\", return_train_score=True)",
+    "gs.fit(Xs, ys)                    # l'ACP est réapprise sur les plis d'apprentissage",
+])
+texte("Extrait 2 : grid search du CNN en validation croisée stratifiée à 3 plis (partie 8.4).")
 code([
     "for lr in [1e-3, 3e-3]:",
     "    for dropout in [0.1, 0.25, 0.4]:",
@@ -751,7 +911,7 @@ code([
     "            scores.append(accuracy_score(ys[v], cnn.probabilites(m, Xs_img[v]).argmax(1)))",
     "        resultats.append({\"lr\": lr, \"dropout\": dropout, \"accuracy\": np.mean(scores)})",
 ])
-texte("Extrait 2 : intervalle de confiance bootstrap de l'écart d'accuracy entre deux modèles (partie 7).")
+texte("Extrait 3 : intervalle de confiance bootstrap de l'écart d'accuracy entre deux modèles (partie 7).")
 code([
     "tirages = rng.integers(0, n, size=(B, n))        # B échantillons de n images, avec remise",
     "boot_cnn = 100 * ok_cnn[tirages].mean(1)          # ok_cnn[i] = 1 si l'image i est bien classée",
@@ -762,7 +922,9 @@ code([
 titre("Annexe 3 – Figures complémentaires", 2)
 figure("ech", "fig3_1_echantillon.png", 10, "Échantillon aléatoire de 12 images par chiffre (apprentissage)")
 figure("comp", "fig8_2_comparaison_modeles.png", 15.5, "Accuracy en validation croisée à 5 plis (gauche) et "
-       "temps d'apprentissage (droite) des cinq modèles")
+       "temps d'apprentissage (droite) des cinq modèles avec leurs réglages de départ")
+figure("confs", "fig8_9_confusions.png", 16.5, "Matrices de confusion des cinq modèles réglés sur le test "
+       "(% de chaque chiffre réel, hors diagonale)")
 figure("err", "fig8_5_erreurs_cnn.png", 15.5, "Images du test mal classées par le CNN avec la plus forte "
        "confiance (chiffre réel → chiffre prédit)")
 figure("ext", "fig8_6_chiffres_externes.png", 11, "Chiffres écrits avec 12 polices de Windows : chiffre prédit "

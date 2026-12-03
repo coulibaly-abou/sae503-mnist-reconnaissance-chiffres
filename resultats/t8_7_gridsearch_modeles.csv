@@ -1,0 +1,62 @@
+modele,parametres,accuracy_pct,ecart_type_pct,f1_macro_pct,accuracy_app_pct
+Bayésien naïf gaussien,"K = 20, var_smoothing = 1e-09",83.73,0.83,83.80,84.20
+Bayésien naïf gaussien,"K = 20, var_smoothing = 0.001",83.75,0.78,83.83,84.18
+Bayésien naïf gaussien,"K = 20, var_smoothing = 0.1",82.52,0.69,82.55,82.74
+Bayésien naïf gaussien,"K = 35, var_smoothing = 1e-09",85.95,0.85,86.00,86.25
+Bayésien naïf gaussien,"K = 35, var_smoothing = 0.001",85.91,0.79,85.95,86.30
+Bayésien naïf gaussien,"K = 35, var_smoothing = 0.1",82.63,0.74,82.70,82.97
+Bayésien naïf gaussien,"K = 50, var_smoothing = 1e-09",86.93,0.72,86.98,87.20
+Bayésien naïf gaussien,"K = 50, var_smoothing = 0.001",86.97,0.69,87.01,87.19
+Bayésien naïf gaussien,"K = 50, var_smoothing = 0.1",81.61,0.44,81.73,81.99
+Bayésien naïf gaussien,"K = 87, var_smoothing = 1e-09",86.77,0.54,86.85,87.43
+Bayésien naïf gaussien,"K = 87, var_smoothing = 0.001",87.17,0.61,87.22,87.55
+Bayésien naïf gaussien,"K = 87, var_smoothing = 0.1",78.77,0.37,78.98,79.17
+Régression logistique,"variables = 717 pixels, C = 0.01",89.60,0.56,89.56,90.75
+Régression logistique,"variables = 717 pixels, C = 0.1",90.98,0.42,90.95,93.93
+Régression logistique,"variables = 717 pixels, C = 1",90.17,0.66,90.15,96.72
+Régression logistique,"variables = ACP 50, C = 0.01",88.91,0.57,88.87,89.39
+Régression logistique,"variables = ACP 50, C = 0.1",89.95,0.44,89.92,91.00
+Régression logistique,"variables = ACP 50, C = 1",89.86,0.48,89.83,91.30
+Régression logistique,"variables = ACP 87, C = 0.01",89.40,0.67,89.36,90.20
+Régression logistique,"variables = ACP 87, C = 0.1",90.76,0.58,90.73,92.32
+Régression logistique,"variables = ACP 87, C = 1",90.55,0.46,90.53,92.89
+KNN,"K = 20, n_neighbors = 1, weights = uniform",94.77,0.38,94.77,100.00
+KNN,"K = 20, n_neighbors = 1, weights = distance",94.77,0.38,94.77,100.00
+KNN,"K = 20, n_neighbors = 3, weights = uniform",95.15,0.54,95.14,97.39
+KNN,"K = 20, n_neighbors = 3, weights = distance",95.28,0.55,95.28,100.00
+KNN,"K = 20, n_neighbors = 5, weights = uniform",95.01,0.65,95.00,96.62
+KNN,"K = 20, n_neighbors = 5, weights = distance",95.12,0.68,95.12,100.00
+KNN,"K = 20, n_neighbors = 7, weights = uniform",94.85,0.47,94.84,96.17
+KNN,"K = 20, n_neighbors = 7, weights = distance",95.07,0.57,95.07,100.00
+KNN,"K = 35, n_neighbors = 1, weights = uniform",95.62,0.40,95.61,100.00
+KNN,"K = 35, n_neighbors = 1, weights = distance",95.62,0.40,95.61,100.00
+KNN,"K = 35, n_neighbors = 3, weights = uniform",95.71,0.42,95.70,97.83
+KNN,"K = 35, n_neighbors = 3, weights = distance",95.88,0.44,95.87,100.00
+KNN,"K = 35, n_neighbors = 5, weights = uniform",95.82,0.62,95.81,97.11
+KNN,"K = 35, n_neighbors = 5, weights = distance",95.96,0.54,95.96,100.00
+KNN,"K = 35, n_neighbors = 7, weights = uniform",95.67,0.55,95.66,96.72
+KNN,"K = 35, n_neighbors = 7, weights = distance",95.85,0.45,95.85,100.00
+KNN,"K = 50, n_neighbors = 1, weights = uniform",95.70,0.27,95.69,100.00
+KNN,"K = 50, n_neighbors = 1, weights = distance",95.70,0.27,95.69,100.00
+KNN,"K = 50, n_neighbors = 3, weights = uniform",95.62,0.41,95.61,97.86
+KNN,"K = 50, n_neighbors = 3, weights = distance",95.88,0.40,95.87,100.00
+KNN,"K = 50, n_neighbors = 5, weights = uniform",95.72,0.33,95.71,97.06
+KNN,"K = 50, n_neighbors = 5, weights = distance",95.81,0.30,95.81,100.00
+KNN,"K = 50, n_neighbors = 7, weights = uniform",95.61,0.31,95.60,96.65
+KNN,"K = 50, n_neighbors = 7, weights = distance",95.79,0.38,95.79,100.00
+KNN,"K = 87, n_neighbors = 1, weights = uniform",95.45,0.41,95.44,100.00
+KNN,"K = 87, n_neighbors = 1, weights = distance",95.45,0.41,95.44,100.00
+KNN,"K = 87, n_neighbors = 3, weights = uniform",95.42,0.56,95.41,97.72
+KNN,"K = 87, n_neighbors = 3, weights = distance",95.59,0.45,95.59,100.00
+KNN,"K = 87, n_neighbors = 5, weights = uniform",95.34,0.57,95.33,96.91
+KNN,"K = 87, n_neighbors = 5, weights = distance",95.58,0.52,95.57,100.00
+KNN,"K = 87, n_neighbors = 7, weights = uniform",95.04,0.37,95.03,96.35
+KNN,"K = 87, n_neighbors = 7, weights = distance",95.30,0.41,95.30,100.00
+Forêt aléatoire,"variables = 717 pixels, max_features = sqrt, n_estimators = 100",94.79,0.44,94.79,100.00
+Forêt aléatoire,"variables = 717 pixels, max_features = sqrt, n_estimators = 300",95.21,0.32,95.20,100.00
+Forêt aléatoire,"variables = 717 pixels, max_features = log2, n_estimators = 100",94.70,0.55,94.69,100.00
+Forêt aléatoire,"variables = 717 pixels, max_features = log2, n_estimators = 300",95.06,0.28,95.05,100.00
+Forêt aléatoire,"variables = ACP 50, max_features = sqrt, n_estimators = 100",92.80,0.73,92.79,100.00
+Forêt aléatoire,"variables = ACP 50, max_features = sqrt, n_estimators = 300",93.41,0.58,93.39,100.00
+Forêt aléatoire,"variables = ACP 50, max_features = log2, n_estimators = 100",93.03,0.66,93.02,100.00
+Forêt aléatoire,"variables = ACP 50, max_features = log2, n_estimators = 300",93.53,0.63,93.52,100.00
